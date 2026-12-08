@@ -1,0 +1,164 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- NetLink: "Internet" row in ConnectedDrive (state 50, ST_CDr_Selection), after the "Vehicle Apps" label
+     (focus 7514) - the same placement attributes as ID6Term's "Terminal" row (applicationType "Custom": iDrive uses
+     insertStateID / insertAfterFocusID as given). entryButtonFocusID must be unique per row (ID6Term uses 32760).
+     Ids shared with src/netlink_app.cpp. -->
+<pluginApps>
+  <pluginApp applicationType="Custom" applicationWeight="197" entryButtonFocusID="32761" insertAfterFocusID="7514" insertStateID="50" text="Internet">
+    <entryButton id="1" action="50" imageModel="92" />
+    <actions>
+      <hmiAction id="50" target="800" />
+      <raAction id="51" />
+      <hmiAction id="53" target="810" />
+      <hmiAction id="54" target="820" />
+      <hmiAction id="55" target="830" />
+      <hmiAction id="56" target="840" />
+      <!-- Setup: each path button tells the daemon the path (raAction) and opens the steps screen 850 -->
+      <combinedAction id="700"><actions><raAction id="701" /><hmiAction id="702" target="850" /></actions></combinedAction>
+      <combinedAction id="703"><actions><raAction id="704" /><hmiAction id="705" target="850" /></actions></combinedAction>
+      <combinedAction id="706"><actions><raAction id="707" /><hmiAction id="708" target="850" /></actions></combinedAction>
+      <combinedAction id="709"><actions><raAction id="710" /><hmiAction id="711" target="850" /></actions></combinedAction>
+      <raAction id="712" />
+      <raAction id="713" />
+      <raAction id="714" />
+      <raAction id="745" />
+      <hmiAction id="715" target="860" />
+      <!-- hotspot entry, the HMI's own speller: every letter comes to the input's action (716 / 740), the whole
+           text with OK to its resultAction (717 / 741); the app then opens the next screen -->
+      <raAction id="716" />
+      <raAction id="717" />
+      <hmiAction id="718" target="870" />
+      <raAction id="719" />
+      <raAction id="740" />
+      <raAction id="741" />
+      <raAction id="742" />
+    </actions>
+    <models>
+      <raDataModel id="81" />
+      <raDataModel id="82" />
+      <raDataModel id="83" />
+      <raDataModel id="84" />
+      <raDataModel id="85" />
+      <raDataModel id="86" />
+      <raDataModel id="87" />
+      <raDataModel id="88" />
+      <raDataModel id="89" />
+      <raDataModel id="90" />
+      <raDataModel id="91" />
+      <raDataModel id="80" />
+      <raDataModel id="720" />
+      <raDataModel id="721" />
+      <raDataModel id="722" />
+      <raDataModel id="723" />
+      <raDataModel id="724" />
+      <raDataModel id="725" />
+      <raDataModel id="726" />
+      <raDataModel id="727" />
+      <raDataModel id="728" />
+      <raDataModel id="729" />
+      <raDataModel id="730" />
+      <raListModel id="731" />
+      <raDataModel id="743" />
+      <raDataModel id="750" />
+      <raListModel id="744" />
+      <imageIdModel id="92" imageId="57001" />
+    </models>
+    <events>
+      <!-- shows the app's screen; triggered by the dev hook (state files "open", "open-network" and "open-location"), see netlink_app.cpp -->
+      <focusEvent id="60" target="800" />
+      <focusEvent id="61" target="820" />
+      <focusEvent id="62" target="830" />
+      <focusEvent id="63" target="840" />
+      <focusEvent id="64" target="850" />
+      <focusEvent id="65" target="900" />
+    </events>
+    <hmiStates>
+      <hmiState id="800" text="Internet">
+        <components>
+          <!-- the summary; the other rows are on the Network (820) and Location (830) screens -->
+          <label id="881" model="81" text="Internet: not checked yet"><properties><property id="2" value="false"/></properties></label>
+          <label id="899" model="91" text="Starting..."><properties><property id="2" value="false"/></properties></label>
+          <button id="801" action="51" text="Check now" />
+          <button id="803" action="54" text="Network" />
+          <button id="804" action="55" text="Location and weather" />
+          <button id="805" action="56" text="Setup" />
+          <button id="802" action="53" text="About" />
+        </components>
+      </hmiState>
+      <hmiState id="820" parentId="800" text="Network">
+        <components>
+          <label id="882" model="82" text=" "><properties><property id="2" value="false"/></properties></label>
+          <label id="883" model="83" text=" "><properties><property id="2" value="false"/></properties></label>
+          <label id="884" model="84" text=" "><properties><property id="2" value="false"/></properties></label>
+          <label id="889" model="89" text=" "><properties><property id="2" value="false"/></properties></label>
+          <label id="898" model="90" text=" "><properties><property id="2" value="false"/></properties></label>
+        </components>
+      </hmiState>
+      <hmiState id="830" parentId="800" text="Location and weather">
+        <components>
+          <label id="885" model="85" text=" "><properties><property id="2" value="false"/></properties></label>
+          <label id="886" model="86" text=" "><properties><property id="2" value="false"/></properties></label>
+          <label id="887" model="87" text=" "><properties><property id="2" value="false"/></properties></label>
+          <label id="888" model="88" text=" "><properties><property id="2" value="false"/></properties></label>
+        </components>
+      </hmiState>
+      <hmiState id="840" parentId="800" text="Internet setup">
+        <components>
+          <label id="845" text="How does the internet come in?"><properties><property id="2" value="false"/></properties></label>
+          <button id="841" action="700" text="iPhone via Bluetooth" />
+          <button id="842" action="703" text="iPhone Wi-Fi hotspot" />
+          <button id="843" action="706" text="ESP32 via USB" />
+          <button id="844" action="709" text="ESP32 via Bluetooth" />
+        </components>
+      </hmiState>
+      <!-- the chosen path as a wizard: the current step's heading (750: "Step 2/5: Connect the iPhone"), what to do
+           now (727, 728) and only the one button that step needs (Change the coding / Enter hotspot name / Try
+           again); Undo the coding change only when there is a coding backup. setup.txt lines: title (720), 6 steps
+           (721..726), 2 hints (727, 728), status (729), heading (750), the button key, the undo flag.
+           860 lists all steps with their marks; the status shows on 850 when the step has one hint row -->
+      <hmiState id="850" parentId="840" text="Setup">
+        <components>
+          <label id="856" model="750" text=" "><properties><property id="2" value="false"/></properties></label>
+          <label id="857" model="727" text=" "><properties><property id="2" value="false"/></properties></label>
+          <label id="858" model="728" text=" "><properties><property id="2" value="false"/></properties></label>
+          <button id="861" action="712" text="Change the coding" />
+          <button id="865" action="718" text="Enter hotspot name" />
+          <button id="866" action="745" text="Try again" />
+          <button id="862" action="715" text="All steps" />
+          <button id="863" action="713" text="Start over" />
+          <button id="864" action="714" text="Undo the coding change" />
+        </components>
+      </hmiState>
+      <hmiState id="860" parentId="850" text="All steps">
+        <components>
+          <label id="871" model="721" text=" "><properties><property id="2" value="false"/></properties></label>
+          <label id="872" model="722" text=" "><properties><property id="2" value="false"/></properties></label>
+          <label id="873" model="723" text=" "><properties><property id="2" value="false"/></properties></label>
+          <label id="874" model="724" text=" "><properties><property id="2" value="false"/></properties></label>
+          <label id="875" model="725" text=" "><properties><property id="2" value="false"/></properties></label>
+          <label id="876" model="726" text=" "><properties><property id="2" value="false"/></properties></label>
+        </components>
+      </hmiState>
+      <hmiState id="870" parentId="850" text="Hotspot name">
+        <components>
+          <input id="879" action="716" resultAction="717" suggestAction="719" resultModel="730" suggestModel="731" />
+        </components>
+      </hmiState>
+      <hmiState id="900" parentId="870" text="Hotspot password">
+        <components>
+          <input id="909" action="740" resultAction="741" suggestAction="742" resultModel="743" suggestModel="744" />
+        </components>
+      </hmiState>
+      <hmiState id="810" parentId="800" text="About NetLink">
+        <components>
+          <label id="891" text="Checks all stacks: DNS, TCP, HTTP" />
+          <label id="893" text="Location: GPS file, else IP" />
+          <label id="894" text="Weather: open-meteo.com" />
+          <label id="895" text="Plain HTTP, every 5 min" />
+          <label id="896" text="Car Wi-Fi: read from its config" />
+          <label id="880" model="80" text="NetLink"><properties><property id="2" value="false"/></properties></label>
+        </components>
+      </hmiState>
+    </hmiStates>
+  </pluginApp>
+</pluginApps>

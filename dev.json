@@ -1,0 +1,5 @@
+{
+    "review": [
+        ["python3", "tools/screen_review.py", "--check", "../../docs/img/netlink-screen-0.3.0.png"]
+    ]
+}
