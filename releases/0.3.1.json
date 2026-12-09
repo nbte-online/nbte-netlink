@@ -1,0 +1,12 @@
+{
+  "name": "NetLink",
+  "version": "0.3.1",
+  "sha256": "94ae1c98f21dc42b46bb9a1208ad1c5d0a33d01e0acc8fcf971fad3f50ff70c9",
+  "bytes": 131342,
+  "files": 7,
+  "released": "2026-12-09",
+  "notes": [
+    "Listed in My Vehicle > Apps (apps_list in nbtapp.ini)"
+  ],
+  "requires": []
+}
