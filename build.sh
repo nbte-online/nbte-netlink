@@ -5,13 +5,13 @@ set -euo pipefail
 cd "$(dirname "$0")"
 mkdir -p build
 HOSTCC=(cc -std=c11 -D_DEFAULT_SOURCE -D_DARWIN_C_SOURCE -Wall -Wextra -Werror -I vendor/nbte/c -I src)
-"${HOSTCC[@]}" src/netlink.c src/nl_core.c src/nl_sys.c src/nl_setup.c src/nl_setup_run.c -o build/netlink-host
+"${HOSTCC[@]}" src/netlink.c src/nl_core.c src/nl_sys.c src/nl_setup.c src/nl_setup_run.c src/nl_slip.c -o build/netlink-host
 "${HOSTCC[@]}" tests/core_host.c src/nl_core.c -o build/core_host
 "${HOSTCC[@]}" tests/setup_host.c src/nl_setup.c -o build/setup_host
 echo "built build/netlink-host, build/core_host, build/setup_host (host test builds)"
 [[ ${1:-} == --host-only ]] && exit 0
 source vendor/nbte/c/qnx-build.sh
-qnx_exe build/netlink-qnx src/netlink.c src/nl_core.c src/nl_sys.c src/nl_setup.c src/nl_setup_run.c
+qnx_exe build/netlink-qnx src/netlink.c src/nl_core.c src/nl_sys.c src/nl_setup.c src/nl_setup_run.c src/nl_slip.c
 qnx_plugin build/NetLink libNetLink.so src/netlink_app.cpp src/nl_setup.c
 OUT=${1:-../../packages/NetLink}
 mkdir -p "$OUT"

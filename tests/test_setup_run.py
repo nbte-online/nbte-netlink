@@ -232,13 +232,13 @@ class BluetoothPathTests(unittest.TestCase):
     def test_hotspot_is_saved_private(self):
         self.start()
         self.request("path wifi")
-        self.wait_for("then enter its name, password")
-        self.request("hotspot\niPhone Anton\nshort")
+        self.wait_for("choose it, type the password")
+        self.request("hotspot\nMy iPhone\nshort")
         self.wait_for("Hotspot: name 1-32, password 8-63")
-        self.request("hotspot\niPhone Anton\nsecret123")
-        self.wait_for("ok Enter the hotspot")
+        self.request("hotspot\nMy iPhone\nsecret123")
+        self.wait_for("ok Choose the hotspot")
         conf = os.path.join(self.plugin, "setup.conf")
-        self.assertIn("ssid=iPhone Anton", self.read(conf))
+        self.assertIn("ssid=My iPhone", self.read(conf))
         self.assertEqual(stat.S_IMODE(os.stat(conf).st_mode), 0o600)
 
 

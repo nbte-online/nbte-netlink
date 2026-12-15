@@ -1,0 +1,12 @@
+{
+  "name": "NetLink",
+  "version": "0.3.3",
+  "sha256": "d0c6f80e09a640a4da8ef096ea63034a65ff1cb70649d99e8f359fa0bdd046de",
+  "bytes": 147974,
+  "files": 7,
+  "released": "2026-12-10",
+  "notes": [
+    "No change in behaviour: example network names in code comments and tests made neutral"
+  ],
+  "requires": []
+}

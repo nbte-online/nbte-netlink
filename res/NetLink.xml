@@ -28,6 +28,13 @@
       <raAction id="716" />
       <raAction id="717" />
       <hmiAction id="718" target="870" />
+      <hmiAction id="937" target="920" />
+      <raAction id="931" />
+      <raAction id="932" />
+      <raAction id="933" />
+      <raAction id="934" />
+      <raAction id="935" />
+      <raAction id="936" />
       <raAction id="719" />
       <raAction id="740" />
       <raAction id="741" />
@@ -60,6 +67,13 @@
       <raListModel id="731" />
       <raDataModel id="743" />
       <raDataModel id="750" />
+      <raDataModel id="941" />
+      <raDataModel id="942" />
+      <raDataModel id="943" />
+      <raDataModel id="944" />
+      <raDataModel id="945" />
+      <raDataModel id="946" />
+      <raDataModel id="947" />
       <raListModel id="744" />
       <imageIdModel id="92" imageId="57001" />
     </models>
@@ -122,7 +136,7 @@
           <label id="857" model="727" text=" "><properties><property id="2" value="false"/></properties></label>
           <label id="858" model="728" text=" "><properties><property id="2" value="false"/></properties></label>
           <button id="861" action="712" text="Change the coding" />
-          <button id="865" action="718" text="Enter hotspot name" />
+          <button id="865" action="937" text="Choose the hotspot" />
           <button id="866" action="745" text="Try again" />
           <button id="862" action="715" text="All steps" />
           <button id="863" action="713" text="Start over" />
@@ -139,12 +153,24 @@
           <label id="876" model="726" text=" "><properties><property id="2" value="false"/></properties></label>
         </components>
       </hmiState>
-      <hmiState id="870" parentId="850" text="Hotspot name">
+      <hmiState id="920" parentId="850" text="Choose the hotspot">
+        <components>
+          <label id="928" model="947" text="Looking for networks..."><properties><property id="2" value="false"/></properties></label>
+          <button id="921" action="931" model="941" text=" "><properties><property id="3" value="false"/></properties></button>
+          <button id="922" action="932" model="942" text=" "><properties><property id="3" value="false"/></properties></button>
+          <button id="923" action="933" model="943" text=" "><properties><property id="3" value="false"/></properties></button>
+          <button id="924" action="934" model="944" text=" "><properties><property id="3" value="false"/></properties></button>
+          <button id="925" action="935" model="945" text=" "><properties><property id="3" value="false"/></properties></button>
+          <button id="926" action="936" model="946" text=" "><properties><property id="3" value="false"/></properties></button>
+          <button id="927" action="718" text="Type the name" />
+        </components>
+      </hmiState>
+      <hmiState id="870" parentId="920" text="Hotspot name">
         <components>
           <input id="879" action="716" resultAction="717" suggestAction="719" resultModel="730" suggestModel="731" />
         </components>
       </hmiState>
-      <hmiState id="900" parentId="870" text="Hotspot password">
+      <hmiState id="900" parentId="920" text="Hotspot password">
         <components>
           <input id="909" action="740" resultAction="741" suggestAction="742" resultModel="743" suggestModel="744" />
         </components>

@@ -22,10 +22,10 @@ Setup -> "How does the internet come in?":
 
 | Button | Path key | Steps the daemon walks |
 |--------|----------|------------------------|
-| iPhone via Bluetooth | `bt-phone` | PAN profile in the coding -> iPhone connected (`pan0`) -> address from the iPhone (DHCP) -> firewall open for the link -> internet |
-| iPhone Wi-Fi hotspot | `wifi` | hotspot name and password -> joined the hotspot (wpa_supplicant) -> address -> firewall -> internet |
-| ESP32 via USB | `esp-usb` | ESP32 in a car USB port (CDC-ECM) -> USB network running (io-pkt stack `/nbte`) -> address from the ESP32 -> hotspot name and password -> ESP32 knows the hotspot -> internet |
-| ESP32 via Bluetooth | `esp-bt` | PAN profile in the coding -> ESP32 connected (`pan0`, ESP32 as NAP) -> address from the ESP32 -> firewall -> internet |
+| iPhone via Bluetooth | `bt-phone` | PAN profile in the coding -> iPhone connected (`pan0`) -> address from the iPhone (DHCP) -> firewall open for the link -> internet. **Failed on the car** (see below) |
+| iPhone Wi-Fi hotspot | `wifi` | hotspot name and password -> joined the hotspot (wpa_supplicant) -> address -> firewall -> internet. **Does not work on the car**: the head unit has no Wi-Fi client (see below) |
+| ESP32 via USB | `esp-usb` | ESP32 in a car USB port (USB serial CP210x/CH34x/FTDI, or CDC-ECM) -> USB network running (io-pkt stack `/nbte`, `tun0` + SLIP pump for serial) -> address -> hotspot name and password -> ESP32 knows the hotspot -> internet. **The working path** (see below) |
+| ESP32 via Bluetooth | `esp-bt` | PAN profile in the coding -> ESP32 connected (`pan0`, ESP32 as NAP) -> address from the ESP32 -> firewall -> internet. **Failed on the car** (see below) |
 
 The Setup screen (850) is a wizard: a heading with the current step ("Step 2/5: Connect the iPhone", or "Done: the
 internet works"), two rows saying what to do now, and **only the button that step needs**:
@@ -33,7 +33,7 @@ internet works"), two rows saying what to do now, and **only the button that ste
 | Step state | Button |
 |------------|--------|
 | PAN is off in the coding (Bluetooth paths) | **Change the coding** |
-| the hotspot is not known yet, or joining it (Wi-Fi; a wrong password can be entered again) | **Enter hotspot name** |
+| the hotspot is not known yet, or joining it (Wi-Fi; a wrong password can be entered again) | **Choose the hotspot** |
 | the coding could not be read, or the internet check failed | **Try again** |
 | the user does something outside (pairs the phone, plugs in the ESP32) or the daemon works on its own | none |
 
@@ -45,10 +45,13 @@ again within ~10 s if it died while the screen is in use. The buttons:
 - **Change the coding**: the user's yes for the one persistent change, the PAN coding write (Bluetooth paths only;
   the screen says "Needs one coding change (PAN). Backed up first, can be undone"). The daemon
   then backs up the whole coding (`dumpc` -> `<plugin>/backups/coding-<time>.txt`, 0600; the PAN value before the
-  first write -> `backups/pan-before.txt`, kept), writes `setc PAN_PROFILE=<on>` + `store`, reads it back, and
+  first write -> `backups/pan-before.txt`, kept), writes `setc <GROUP>.PAN_PROFILE=<on>` + `store` (the group comes from `getc`), reads it back, and
   rolls the old value back when it did not stick. Nothing is written before this press, and nothing when the current
   value cannot be read. After the write the screen says: restart the head unit (hold the volume knob ~30 s).
-- **Enter hotspot name**: the HMI's own speller (RHMI `<input>`, states 870 name -> 900 password); the text goes to
+- **Choose the hotspot** (0.3.4): on the ESP32 path a list of the networks the ESP32 sees (its last `scan` reply,
+  strongest first, up to 6; state 920): pick one and type only the password. **Type the name** opens the HMI's own
+  speller (RHMI `<input>`, states 870 name -> 900 password) for anything else, and it is the only way on the Wi-Fi
+  path. When the ESP32 already reports `wifi=up`, the hotspot step counts as done. The text goes to
   the daemon in `setup-request` (0600) and is kept in `<plugin>/setup.conf` (0600). The password is never logged.
 - **Try again**: request `retry`, the current step's action at once (no wait for the retry timer).
 - **Start over**: stops our wpa_supplicant / dhcp.client / `/nbte` stack, puts the pf anchors back as they
@@ -87,7 +90,7 @@ grandchild).
 | `src/nl_setup_run.[ch]` | the daemon side of Setup: probes, actions, coding write with backup / verify / rollback, pf, requests |
 | `src/nl_net.h` | QNX 6.5 sockets (BSD `sin_len`, `SO_ERROR 0x1007`) / host sockets |
 | `src/netlink_app.cpp` | HMI plugin `libNetLink.so` (file `NetLink`): summary + Check now + Network + Location and weather + Setup + About |
-| `res/NetLink.xml`, `res/NetLink.manifest` | screens 800 / 810 / 820 / 830 / 840 / 850 / 860 / 870 / 900, Etch id 413 |
+| `res/NetLink.xml`, `res/NetLink.manifest` | screens 800 / 810 / 820 / 830 / 840 / 850 / 860 / 870 / 900 / 920, Etch id 413 |
 | `tools/screen_review.py` | sheet of the main screens in the emulator, compared with `docs/img/netlink-screen-0.3.0.png` |
 | `tools/emu-coding.sh` | emulator-only stand-in for `sysetshellevo` (`coding_shell=`), values in `/dev/shmem/emu-coding` |
 | `tests/` | `core_host.c`, `setup_host.c` (CLIs for the pure functions), `test_netlink.py`, `test_setup.py`, `test_setup_run.py` |
@@ -133,6 +136,7 @@ lat=50.45                          # manual place (with lon), name=Home
 lon=30.52
 gps_file=/dev/shmem/gps.nmea       # NMEA $xxRMC/$xxGGA or "lat,lon"
 refresh=300                        # s between checks (min 30); retry=60 when offline
+max_tries=10                       # offline checks in a row, then it waits for Check now (0 = keep trying)
 wifi_sources=file:/etc/x.conf;cmd:/usr/sbin/uaputl sys_config;scan:/etc
 geo_host=ip-api.com  weather_host=api.open-meteo.com  weather2_host=wttr.in  http_port=80  route_probe=1.1.1.1
 
@@ -180,7 +184,7 @@ Internet in the emulator exists only on the `/idrive` stack (ecm0 160.48.199.225
   `coding_shell=/var/opt/hmi/data/ID5/Plugins/NetLink/emu-coding.sh` into `netlink.conf`
   (the real `sysetshellevo` hangs there without its coding backend). Checked in the emulator: Bluetooth path ->
   Change the coding -> backup + write + read-back; a write that did not stick rolled back; Undo the coding change; the four
-  path buttons (combinedAction: request + screen); Enter hotspot name -> password -> saved 0600 -> back on 850.
+  path buttons (combinedAction: request + screen); Choose the hotspot (list or Type the name) -> password -> saved 0600 -> back on 850.
 - pf in the emulator is the firmware's (enabled, anchors `filter_BT1` / `filter_USB` ... present): the daemon's
   sequence `-s rules` (empty anchor = rc 0) -> `-f` with `pass quick on pan0 all` (shown back verbatim) -> `-F rules`
   works on it as expected.
@@ -188,11 +192,51 @@ Internet in the emulator exists only on the `/idrive` stack (ecm0 160.48.199.225
   client found". ESP-USB needs a second QEMU usb-net device (to do).
 - `/dev/shmem` on QNX 6.5 has no `rename()`: tools that write there must overwrite in place.
 
+## ESP32 over USB serial (the working path)
+
+The ESP32 board (`esp32/`, firmware 1.1.0+) joins the phone hotspot and routes IP for the head unit over its USB
+serial chip; no SSH and no coding change are needed.
+
+- NetLink finds the board in `usb` output (vendor 0x10c4 CP210x, 0x1a86 CH34x, 0x0403 FTDI) and starts
+  `devc-serusb -E -F -b921600` (raw mode) -> `/dev/serusbN`.
+- It starts the io-pkt stack `/nbte`, creates `tun0` there: head unit 192.168.7.2, ESP32 192.168.7.1 (/30), default
+  route to the ESP32. DNS is our own UDP queries to 1.1.1.1 / 8.8.8.8, so no DHCP is needed.
+- `netlink-qnx slip --tty /dev/serusbN --tun <tun>` pumps packets: SLIP frames with a kind byte (`P` IPv4 packet,
+  `C` command, `R` reply ending in ` *XX`, `L` RaceChrono line, `D` NDK1 datagram).
+- The hotspot name and password go to the board as `wifi "SSID" "PASS"` (file `esp-cmd`, 0600, deleted once sent;
+  the password is never logged). The board keeps them in its flash and NATs the link to Wi-Fi.
+- While it is not online the pump asks `status` every 10 s and `scan` every 60 s. The status line shows
+  "ESP32 online <ip>", "ESP32 joining the hotspot...", "ESP32 does not see <ssid>" or "Seen: <networks>" (strongest
+  first), so a wrong hotspot name is visible on the car screen.
+- Checked on the bench (laptop as the head unit): ping, UDP and DNS through the board's NAT. Still to check on the
+  car: the tun device path under the `/nbte` stack (`slip_tun=` in `netlink.conf` overrides it).
+
+## What does not work (yet)
+
+- **The head unit as a Wi-Fi client: impossible.** The Wi-Fi chip runs only the head unit's own access point (`uap0`)
+  and Wi-Fi Direct (`wfd0`); the firmware has no station interface, so the `wifi` path cannot join a hotspot.
+  Use the ESP32 instead.
+- **Bluetooth PAN (`bt-phone`, `esp-bt`): the plan failed.** No public report confirms internet over Bluetooth PAN on
+  NBT / NBT EVO: the known successes (forums, 2013-2017) are CIC cars, where the phone's data went through the
+  Combox for BMW Live and the browser. `PAN_PROFILE` exists in the NBT Evo coding, but it does not survive a restart
+  and nothing shows the head unit itself routing IP over it. Found on the car (ID6, `sysetshellevo`):
+  - `getc PAN_PROFILE` prints a block (`NAME: TELEFON_TELEMATIK_ONLINE`, `FUNC: PAN_PROFILE`, `VALUE: NICHT_AKTIV`);
+    the write is `setc TELEFON_TELEMATIK_ONLINE.PAN_PROFILE=AKTIV` + `store`; `caflist` lists `...AKTIV=0x01`.
+  - The value reads back as written, but a hard head unit restart puts it back to `NICHT_AKTIV`.
+  - The Bluetooth stack (`/opt/conn/bin/scp`) reads the coding only when it starts; restarting it alone breaks
+    pairing until the head unit restarts.
+  - Not tried, only if a confirmation turns up: bus sleep after `store`, or owner coding (E-Sys / BimmerCode) and a
+    check that `pan0` appears. The Bluetooth paths stay on the Setup screen and in the code, but do not work on the car.
+- **A USB Wi-Fi dongle:** the firmware has no USB Wi-Fi driver (only `devn-asix`, `devn-smsc9500`, `devnp-ecm`,
+  `devnp-usbdnet` and the built-in Ethernet ones), so a stock dongle will not work. A pocket router that shows up
+  as USB Ethernet (ECM / RNDIS) would.
+- **A USB 4G/5G modem:** possible when the modem presents itself as **CDC-ECM** (driver `devnp-ecm`, the same
+  one `esp-usb` uses for ECM boards) or RNDIS (`devnp-usbdnet`, untested). Many modems can be switched to ECM mode
+  (often an AT command such as `AT+QCFG="usbnet",1` on Quectel). There is no `pppd` on the head unit, so modems that
+  only offer a PPP/serial modem interface will not work. Not tried yet.
+
 ## On the real car (still to check)
 
-- Bluetooth: which `PAN_PROFILE` value the head unit prints and whether its "on" value is accepted; that `pan0`
-  appears after pairing; that `filter_BT1` is the anchor in the way.
-- Wi-Fi: whether the Wi-Fi chip can be a client (STA) next to its own access point, and the interface name.
 - DNS: `opt/conn/etc/resolv.conf` points to BMW's internal `10.74.83.22`, hence our own UDP queries.
 - GPS: no exported position source found yet; the place comes from the IP until `gps_file=` is known.
 - TLS: the firmware has OpenSSL 1.0.1l and libcurl 7.44; HTTPS can come later (CA store unknown).

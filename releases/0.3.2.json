@@ -1,0 +1,13 @@
+{
+  "name": "NetLink",
+  "version": "0.3.2",
+  "sha256": "6ab9d6d0126346dae309092ec7e572233c9c9b20b45485269b4b919b63d39f71",
+  "bytes": 147974,
+  "files": 7,
+  "released": "2026-12-10",
+  "notes": [
+    "Shares its location with other apps (Weather)",
+    "Car Wi-Fi shows the real network name; internet retries pause after 10 tries until Check now"
+  ],
+  "requires": []
+}

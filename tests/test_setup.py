@@ -180,6 +180,14 @@ class PlanTests(unittest.TestCase):
 
 
 class CodingTests(Tmp):
+    def test_scan_names_for_the_hotspot_list(self):
+        reply = "ok scan 5: My iPhone (-48) | Home (5G) (-80) | My iPhone (-90) |  (-60) | Cafe Wi-Fi (-91)\n"
+        self.assertEqual(setup_host("scan", reply).splitlines(), ["My iPhone", "Home (5G)", "Cafe Wi-Fi"])
+        self.assertEqual(setup_host("scan", "ok scan 0:"), "")
+        self.assertEqual(setup_host("scan", "err scan failed"), "")
+        many = "ok scan 9:" + " |".join(" n%d (-%d)" % (i, 40 + i) for i in range(9))
+        self.assertEqual(len(setup_host("scan", many).splitlines()), 6)
+
     def test_value_forms(self):
         cases = {
             "syset:> getc PAN_PROFILE\nPAN_PROFILE = va_PAN_PROFILE_nicht_aktiv\nsyset:>": "0",
@@ -231,6 +239,62 @@ class ToolOutputTests(Tmp):
                               "Class                      : 0x00 (Independent per interface)\n"
         self.assertEqual(setup_host("usb", self.file(text), "0:1").strip(), "0 3")
 
+    def test_usb_serial_bridge(self):
+        cp2102 = USB_EMULATOR + "Device Address             : 2\nVendor                     : 0x10c4 (Silicon Labs)\n" \
+                                "Product                    : 0xea60 (CP2102 USB to UART Bridge Controller)\n" \
+                                "Class                      : 0x00 (Independent per interface)\n"
+        self.assertEqual(setup_host("serial", self.file(cp2102)).strip(), "10c4 ea60")
+        self.assertEqual(setup_host("serial", self.file(USB_EMULATOR)).strip(), "none")
+        # the vendor of one device and the product of the next do not mix
+        mixed = "Device Address : 1\nVendor : 0x10c4\nDevice Address : 2\nVendor : 0x0525\nProduct : 0xa4a1\n"
+        self.assertEqual(setup_host("serial", self.file(mixed)).strip(), "none")
+        ch340 = "Device Address : 4\nVendor : 0x1a86 (QinHeng)\nProduct : 0x7523\n"
+        self.assertEqual(setup_host("serial", self.file(ch340)).strip(), "1a86 7523")
+
+    def test_slip_round_trip(self):
+        enc, dec = setup_host("slip", "P", "45c0dbdd00").split("\n")[:2]
+        self.assertEqual(enc, "c050" + "45" + "dbdc" + "dbdd" + "dd" + "00" + "c0")
+        self.assertEqual(dec, "P 45c0dbdd00")
+        enc, dec = setup_host("slip", "C", "").split("\n")[:2]
+        self.assertEqual((enc, dec), ("c043c0", "C "))
+
+    def test_esp_reply(self):
+        def signed(t):
+            x = 0
+            for b in t.encode():
+                x ^= b
+            return "%s *%02X" % (t, x)
+        st = signed("ok nbt_esp32 1.1.0 wifi=up ssid=iPhone ip=172.20.10.3")
+        self.assertEqual(setup_host("reply", st).strip(), "ok esp-status ok nbt_esp32 1.1.0 wifi=up ssid=iPhone ip=172.20.10.3")
+        self.assertTrue(setup_host("reply", signed("ok scan 1: Home (-60)")).startswith("ok esp-scan "))
+        self.assertTrue(setup_host("reply", signed("ok wifi set, connecting to X")).startswith("ok esp-reply "))
+        self.assertTrue(setup_host("reply", "ok wifi set *00").startswith("bad "))
+        self.assertTrue(setup_host("reply", "ok wifi set").startswith("bad "))
+
+    def test_coding_sysetshellevo_block(self):
+        # getc PAN_PROFILE on the car (sysetshellevo, NBT Evo ID6)
+        text = ("SysetShell> getc PAN_PROFILE\n"
+                "  NAME: TELEFON_TELEMATIK_ONLINE\n"
+                "  ADDR: 0x0d\n"
+                "  FUNC: PAN_PROFILE\n"
+                " MODIF: OK\n"
+                "  SIZE: 0x01\n"
+                " VALUE: NICHT_AKTIV\n"
+                "SysetShell> exit\n")
+        path = self.file(text)
+        self.assertEqual(setup_host("coding", path, "PAN_PROFILE").strip(), "0 NICHT_AKTIV")
+        self.assertEqual(setup_host("coding-group", path, "PAN_PROFILE").strip(), "TELEFON_TELEMATIK_ONLINE")
+        on = self.file(text.replace("NICHT_AKTIV", "AKTIV"))
+        self.assertEqual(setup_host("coding", on, "PAN_PROFILE").strip(), "1 AKTIV")
+        # another parameter's block does not count
+        other = self.file(text.replace("FUNC: PAN_PROFILE", "FUNC: PAN_PROFILE_X"))
+        self.assertEqual(setup_host("coding-group", other, "PAN_PROFILE").strip(), "none")
+
+    def test_coding_caflist_on_value(self):
+        text = ("TELEFON_TELEMATIK_ONLINE.PAN_PROFILE.NICHT_AKTIV=0x00\n"
+                "TELEFON_TELEMATIK_ONLINE.PAN_PROFILE.AKTIV=0x01\n")
+        self.assertEqual(setup_host("coding-on", self.file(text), "PAN_PROFILE").strip(), "AKTIV")
+
     def test_pidin(self):
         path = self.file(PIDIN)
         self.assertEqual(setup_host("busy", path).split(), ["0:1"])
@@ -252,7 +316,7 @@ class ToolOutputTests(Tmp):
         self.assertEqual(setup_host("pf-rules", self.file("No ALTQ support in kernel\n")), "")
 
     def test_form_encode(self):
-        self.assertEqual(setup_host("form", "iPhone Anton").strip(), "iPhone+Anton")
+        self.assertEqual(setup_host("form", "My iPhone").strip(), "My+iPhone")
         self.assertEqual(setup_host("form", "p&s=w%d").strip(), "p%26s%3Dw%25d")
         self.assertEqual(setup_host("form", "\u0410").strip(), "%D0%90")
         self.assertEqual(setup_host("form", "&" * 30).strip(), "-1")
@@ -270,8 +334,8 @@ class ToolOutputTests(Tmp):
         self.assertEqual(setup_host("speller", "02cd" + "0010" + "0041" * 16).strip(), "-1")    # does not fit
 
     def test_wpa_conf(self):
-        out = setup_host("wpa", "iPhone Anton", "secret123")
-        self.assertIn('ssid="iPhone Anton"', out)
+        out = setup_host("wpa", "My iPhone", "secret123")
+        self.assertIn('ssid="My iPhone"', out)
         self.assertIn('psk="secret123"', out)
         self.assertEqual(setup_host("wpa", "x", "short").strip(), "-1")
         self.assertEqual(setup_host("wpa", 'a"b', "secret123").strip(), "-1")

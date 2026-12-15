@@ -119,6 +119,15 @@ class DnsTests(unittest.TestCase):
 
 
 class HttpAndMiscTests(Tmp):
+    def test_slip_cli_accepts_its_options(self):
+        # the car run 2026-12-10: "unknown option --tty" made the pump die on every tick
+        r = subprocess.run([DAEMON, "slip", "--tty", os.path.join(self.tmp, "no-tty"), "--tun",
+                            os.path.join(self.tmp, "no-tun"), "--state", self.tmp], capture_output=True, text=True)
+        self.assertNotIn("unknown option", r.stdout)
+        self.assertEqual(r.returncode, 1)
+        with open(os.path.join(self.tmp, "netlink.log")) as f:
+            self.assertIn("slip: cannot open", f.read())
+
     def test_http_plain(self):
         p = self.file("r", "HTTP/1.1 200 OK\r\nDate: Thu, 03 Dec 2026 02:47:31 GMT\r\nContent-Length: 2\r\n\r\n{}")
         self.assertEqual(core("http", p), "1 200 02:47 2\n{}")
@@ -203,6 +212,8 @@ class ScreenTests(unittest.TestCase):
         self.assertEqual(lines[1], "no route (stacks default)")
         self.assertEqual(core("screen", "phase=1", "updated=04:47").split("\n")[self.LAST], "Updated 04:47, checking...")
         self.assertEqual(core("screen", "phase=2", "next_s=45").split("\n")[self.LAST], "Next check in 45 s")
+        self.assertEqual(core("screen", "phase=2", "next_s=-1", "gave_up=10").split("\n")[self.LAST],
+                         "10 tries failed: Check now")
 
     def test_rows_fit_the_screen(self):
         widest = ("phase=2", "online=1", "stack=/idrive", "local_ip=255.255.255.255", "dns=255.255.255.255 (udp)",
@@ -344,6 +355,35 @@ class DaemonTests(Tmp):
         self.assertEqual(r.stdout.split("\n")[0], "Internet: no")
         self.assertIn("DNS", r.stdout.split("\n")[1])                       # the reason has its own row
 
+    def test_serve_stops_trying_until_check_now(self):
+        conf = self.file("off.conf", "dns=127.0.0.1:%d\ndns_system=0\nroute_probe=127.0.0.1\nwifi_sources=\n"
+                                     "http_port=%d\ngeo_host=broken.test\nweather2_host=\nmax_tries=2\nretry=10\n"
+                         % (self.dns.port, self.web.server_address[1]))
+        p = subprocess.Popen([DAEMON, "serve", "--state", self.tmp, "--conf", conf],
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        log = os.path.join(self.tmp, "netlink.log")
+        screen = os.path.join(self.tmp, "screen.txt")
+
+        def wait_for(path, text, s=40):
+            end = time.time() + s
+            while time.time() < end:
+                if os.path.exists(path) and text in open(path).read():
+                    return True
+                time.sleep(0.2)
+            return False
+        try:
+            self.assertTrue(wait_for(screen, "2 tries failed: Check now"))
+            self.assertIn("offline after 2 checks", open(log).read())
+            time.sleep(1.5)
+            self.assertEqual(open(log).read().count("offline after"), 1)      # no more checks by itself
+            open(os.path.join(self.tmp, "refresh"), "w").close()
+            self.assertTrue(wait_for(log, "refresh requested"))
+        finally:
+            subprocess.run([DAEMON, "stop", "--state", self.tmp, "--conf", conf], stdout=subprocess.DEVNULL)
+            if p.poll() is None:
+                p.kill()
+            p.wait()
+
     def test_serve_refresh_stop(self):
         conf = self.conf()
         p = subprocess.Popen([DAEMON, "serve", "--state", self.tmp, "--conf", conf],
@@ -404,6 +444,14 @@ class WifiTests(Tmp):
         self.assertEqual(self.parse("ssid=" + "x" * 33 + "\n"), "0||")
         self.assertEqual(self.parse("ssid=OnlyName\n"), "1|OnlyName|")
 
+    def test_hidden_network_is_not_the_car_wifi(self):
+        # hostapd with two networks: the hidden CarPlay link first, the one people see after "bss="
+        two = ("interface=uap0\nssid=CarPlayLink\nignore_broadcast_ssid=1\nwpa_passphrase=carplay-secret\n"
+               "bss=uap1\nssid=BMW 12345\nwpa_passphrase=visible-pass\n")
+        self.assertEqual(self.parse(two), "3|BMW 12345|visible-pass")
+        self.assertEqual(self.parse("interface=uap0\nssid=Hidden\nignore_broadcast_ssid=1\n"), "1|Hidden|")
+        self.assertEqual(self.parse("interface=uap0\nssid=First\nbss=uap1\nssid=Second\n"), "1|First|")
+
 
 class WifiDaemonTests(DaemonTests):
     def conf(self, extra=""):
@@ -422,6 +470,18 @@ class WifiDaemonTests(DaemonTests):
         self.assertIn("missing.conf: missing", log)
         self.assertIn("ssid + passphrase", log)
         self.assertNotIn("topsecret1", log)                                  # the password stays off the log
+
+    def test_name_from_hostapd_password_only_from_the_same_network(self):
+        ap = self.file("hostapd.conf", "interface=uap0\nssid=Real AP\nwpa=2\n")
+        carplay = self.file("iap2_Wifi.cfg", "ssid=CarPlayOnly\npassphrase=carplay-pass\n")
+        same = self.file("iap2_same.cfg", "ssid=Real AP\npassphrase=the-real-pass\n")
+        lines, log = self.once("file:%s;file:%s" % (ap, carplay))
+        self.assertEqual(lines, ["Car Wi-Fi: Real AP", "Password: not found yet"])
+        self.assertIn('another network "CarPlayOnly", skipped', log)
+        self.assertIn('ssid only "Real AP"', log)
+        self.assertNotIn("carplay-pass", log)
+        lines, log = self.once("file:%s;file:%s;file:%s" % (ap, carplay, same))
+        self.assertEqual(lines, ["Car Wi-Fi: Real AP", "Password: the-real-pass"])
 
     def test_cmd_source(self):
         tool = self.file("uaputl", "#!/bin/sh\necho \"SSID = Cmd AP\"\necho \"WPA passphrase = from-the-tool\"\n")
@@ -451,7 +511,7 @@ class WifiDaemonTests(DaemonTests):
 
     # the inherited end-to-end tests run once more with this class; skip them
     test_once_end_to_end = test_manual_location_and_wttr_fallback = test_gps_file = None
-    test_offline = test_serve_refresh_stop = None
+    test_offline = test_serve_refresh_stop = test_serve_stops_trying_until_check_now = None
 
 
 if __name__ == "__main__":

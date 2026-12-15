@@ -71,6 +71,11 @@ int main(int argc, char **argv) {
         printf("%d %s\n", v, raw);
         return 0;
     }
+    if (!strcmp(c, "coding-group") && argc == 4) {
+        char g[64];
+        printf("%s\n", nl_coding_group(slurp(argv[2]), argv[3], g, sizeof g) ? g : "none");
+        return 0;
+    }
     if (!strcmp(c, "coding-on") && argc == 4) {
         char out[64];
         printf("%s\n", nl_coding_on_value(slurp(argv[2]), argv[3], out, sizeof out) ? out : "none");
@@ -89,6 +94,40 @@ int main(int argc, char **argv) {
         for (int i = 3; i < argc && n < 8; i++) busy[n++] = NL_USB_ID(atoi(argv[i]), atoi(strchr(argv[i], ':') + 1));
         if (nl_usb_find_net(slurp(argv[2]), busy, n, &bus, &dev)) printf("%d %d\n", bus, dev);
         else printf("none\n");
+        return 0;
+    }
+    if (!strcmp(c, "serial") && argc == 3) {
+        int v, d;
+        if (nl_usb_find_serial(slurp(argv[2]), &v, &d)) printf("%04x %04x\n", v, d);
+        else printf("none\n");
+        return 0;
+    }
+    if (!strcmp(c, "slip") && argc == 4) {          /* slip KIND HEX -> encoded hex, then decoded kind + hex */
+        unsigned char in[NL_SLIP_MAX], out[2 * NL_SLIP_MAX + 4];
+        int n = 0;
+        for (const char *h = argv[3]; h[0] && h[1] && n < NL_SLIP_MAX; h += 2) {
+            char b[3] = {h[0], h[1], 0};
+            in[n++] = (unsigned char)strtol(b, 0, 16);
+        }
+        int k = nl_slip_encode(argv[2][0], in, n, out, (int)sizeof out);
+        for (int i = 0; i < k; i++) printf("%02x", out[i]);
+        printf("\n");
+        NlSlip s;
+        memset(&s, 0, sizeof s);
+        for (int i = 0; i < k; i++) {
+            int len = nl_slip_feed(&s, out[i]);
+            if (len <= 0) continue;
+            printf("%c ", s.buf[0]);
+            for (int j = 1; j < len; j++) printf("%02x", s.buf[j]);
+            printf("\n");
+        }
+        return 0;
+    }
+    if (!strcmp(c, "reply") && argc == 3) {          /* reply TEXT -> "ok|bad <file> <text>" */
+        char t[512];
+        snprintf(t, sizeof t, "%s", argv[2]);
+        int ok = nl_esp_reply_check(t);
+        printf("%s %s %s\n", ok ? "ok" : "bad", nl_esp_reply_file(t), t);
         return 0;
     }
     if (!strcmp(c, "busy") && argc == 3) {
@@ -128,6 +167,12 @@ int main(int argc, char **argv) {
         char out[16];
         if (nl_speller_text(p, n, out, sizeof out) < 0) printf("-1\n");
         else printf("%s\n", out);
+        return 0;
+    }
+    if (!strcmp(c, "scan") && argc == 3) {                      /* one name per line */
+        char names[NL_SCAN_MAX][NL_SSID_BYTES];
+        int n = nl_scan_names(argv[2], names, NL_SCAN_MAX);
+        for (int i = 0; i < n; i++) printf("%s\n", names[i]);
         return 0;
     }
     if (!strcmp(c, "on-from-off") && argc == 3) {

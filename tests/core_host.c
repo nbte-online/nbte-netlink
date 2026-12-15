@@ -114,7 +114,7 @@ int main(int argc, char **argv) {
             S_(fail); S_(stack); S_(local_ip); S_(public_ip); S_(dns); S_(loc_src); S_(loc_name); S_(wx_src); S_(cond);
             S_(updated); S_(wx_fail); S_(wifi_ssid); S_(wifi_pass); S_(wifi_src);
             L_(phase); L_(online); L_(dns_ms); L_(tcp_ms); L_(have_loc); L_(lat_e4); L_(lon_e4); L_(have_wx);
-            L_(temp_e1); L_(wind_e1); L_(humidity); L_(next_s); L_(wifi_looked);
+            L_(temp_e1); L_(wind_e1); L_(humidity); L_(next_s); L_(gave_up); L_(wifi_looked);
             else return 64;
         }
         char out[2048];
