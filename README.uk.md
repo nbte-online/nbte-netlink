@@ -1,5 +1,7 @@
 # NetLink: екран «Internet» і налаштування інтернету для NBT Evo (ID6)
 
+![Екран Internet](screenshot.png)
+
 iDrive-застосунок у меню **ConnectedDrive** (рядок «Internet» після «Vehicle Apps», те саме розміщення, що й
 Terminal з ID6Term: `insertStateID="50" insertAfterFocusID="7514"`). English version: [README.md](README.md).
 
