@@ -1,10 +1,9 @@
-"""NetLink Setup end to end on the host: the real daemon (netlink-host serve) walks the Bluetooth path against fake
+"""NetLink Setup end to end on the host: the real daemon (netlink-host serve) walks the LTE path against fake
 system tools - a coding shell, ifconfig, dhcp.client, pfctl, pidin - kept in a temp dir (`tool_dir=`), plus the fake
 DNS / HTTP servers of test_netlink for the internet check.
 
     python3 -m unittest NetLink.tests.test_setup_run        (from apps/)
 """
-import glob
 import os
 import shutil
 import stat
@@ -25,9 +24,9 @@ ON = "va_PAN_PROFILE"
 ANCHOR_RULES = "pass quick on uap0 proto udp from any to any port = 67\n"
 
 IFCONFIG = "lo0: flags=8049<UP,LOOPBACK,RUNNING,MULTICAST> mtu 33192\n\tinet 127.0.0.1 netmask 0xff000000\n"
-PAN_UP = "pan0: flags=8843<UP,BROADCAST,RUNNING,SIMPLEX,MULTICAST> mtu 1500\n"
-# the host check goes out over 127.0.0.1, so the fake pan0 gets that address: "online through pan0"
-PAN_ADDR = PAN_UP + "\tinet 127.0.0.1 netmask 0xfffffff0 broadcast 172.20.10.15\n"
+ECM_UP = "ecm0: flags=8843<UP,BROADCAST,RUNNING,SIMPLEX,MULTICAST> mtu 1500\n"
+# the host check goes out over 127.0.0.1, so the fake ecm0 gets that address: "online through ecm0"
+ECM_ADDR = ECM_UP + "\tinet 127.0.0.1 netmask 0xfffffff0 broadcast 172.20.10.15\n"
 
 TOOLS = {
     "coding": r"""#!/bin/sh
@@ -45,9 +44,21 @@ while read -r cmd arg; do
   esac
 done
 """,
-    "ifconfig": "#!/bin/sh\ncat @FAKE@/ifconfig\n",
+    "usb": "#!/bin/sh\ncat @FAKE@/usb\n",
+    "mount": "#!/bin/sh\necho \"$@\" >> @FAKE@/mount.log\ncp @FAKE@/up @FAKE@/ifconfig\n",
+    "route": "#!/bin/sh\necho \"$@\" >> @FAKE@/route.log\n",
+    "ifconfig": r"""#!/bin/sh
+F=@FAKE@
+echo "$@" >> $F/ifconfig.log
+case "$*" in
+    -a) cat $F/ifconfig ;;
+    ecm0) grep ecm0 $F/ifconfig ;;
+    *192.168.8.100*) cp $F/static $F/ifconfig ;;
+esac
+""",
     "pidin": "#!/bin/sh\necho '     pid Arguments'\ncat @FAKE@/pidin 2>/dev/null\n",
-    "dhcp.client": "#!/bin/sh\necho \"$@\" >> @FAKE@/dhcp.log\ncp @FAKE@/ifconfig.lease @FAKE@/ifconfig\n",
+    "dhcp.client": "#!/bin/sh\ngrep -q 'pass quick on ecm0 all' @FAKE@/pf-filter_USB || exit 1\n"
+                   "echo \"$@\" >> @FAKE@/dhcp.log\ncp @FAKE@/ifconfig.lease @FAKE@/ifconfig\n",
     "pfctl": r"""#!/bin/sh
 F=@FAKE@
 echo "$@" >> $F/pfctl.log
@@ -72,10 +83,28 @@ class FirewalledWeb(FakeWeb):
 
     def do_GET(self):
         with open(FirewalledWeb.anchor) as f:
-            if "pass quick on pan0" not in f.read():
+            if "pass quick on ecm0" not in f.read():
                 self.close_connection = True
                 self.send_error(503)
                 return
+        if self.path.startswith("/api/"):
+            if self.path.endswith("SesTokInfo"):
+                body = "<SesInfo>sid=sample</SesInfo><TokInfo>sample</TokInfo>"
+            elif (self.headers.get("Cookie") != "sid=sample" or
+                  self.headers.get("__RequestVerificationToken") != "sample"):
+                self.send_error(403)
+                return
+            elif self.path.endswith("monitoring/status"):
+                body = "<SimStatus>1</SimStatus><SignalIcon>4</SignalIcon><ConnectionStatus>901</ConnectionStatus>"
+            elif self.path.endswith("net/current-plmn"):
+                body = "<FullName>Orange</FullName>"
+            else:
+                self.send_error(404)
+                return
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(body.encode())
+            return
         super().do_GET()
 
 
@@ -83,7 +112,7 @@ def setUpModule():
     subprocess.run([os.path.join(APP, "build.sh"), "--host-only"], check=True, stdout=subprocess.DEVNULL)
 
 
-class BluetoothPathTests(unittest.TestCase):
+class UsbPathTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="nl-setup-")
         self.state = os.path.join(self.tmp, "state")
@@ -98,20 +127,26 @@ class BluetoothPathTests(unittest.TestCase):
             os.chmod(p, stat.S_IRWXU)
         self.write(self.f("pan"), OFF + "\n")
         self.write(self.f("ifconfig"), IFCONFIG)
-        self.write(self.f("ifconfig.lease"), IFCONFIG + PAN_ADDR)
-        self.write(self.f("pf-filter_BT1"), ANCHOR_RULES)
+        self.write(self.f("ifconfig.lease"), IFCONFIG + ECM_ADDR)
+        self.write(self.f("pf-filter_USB"), ANCHOR_RULES)
         FakeWeb.hits = []
-        FirewalledWeb.anchor = self.f("pf-filter_BT1")
+        FirewalledWeb.anchor = self.f("pf-filter_USB")
         self.web = ThreadingHTTPServer(("127.0.0.1", 0), FirewalledWeb)
         threading.Thread(target=self.web.serve_forever, daemon=True).start()
         self.dns = FakeDns()
         self.dns.start()
+        self.data = os.path.join(self.tmp, "var", "opt", "netlink")
+        self.deck_backup = os.path.join(self.tmp, "var", "opt", "nbtdeck", "backup")
+        self.write(self.f("usb"), "USB 0\nDevice Address : 3\nVendor : 0x3566\nProduct : 0x2001\n")
+        self.write(self.f("up"), IFCONFIG + ECM_UP)
+        self.write(self.f("static"), IFCONFIG + ECM_ADDR.replace("127.0.0.1", "192.168.8.100"))
         self.conf = os.path.join(self.plugin, "netlink.conf")
         self.write(self.conf, "\n".join([
-            "dns=127.0.0.1:%d" % self.dns.port, "dns_system=0", "route_probe=127.0.0.1",
+            "max_tries=1", "dns=127.0.0.1:%d" % self.dns.port, "dns_system=0", "route_probe=127.0.0.1",
             "http_port=%d" % self.web.server_address[1], "geo_host=geo.test", "weather_host=wx.test",
             "weather2_host=", "wifi_sources=", "coding_shell=" + os.path.join(self.bin, "coding"),
-            "tool_dir=" + self.bin, "coding_timeout=5", ""]))
+            "data_dir=" + self.data,
+            "deck_backup=" + self.deck_backup, "tool_dir=" + self.bin, "coding_timeout=5", ""]))
         self.proc = None
 
     def tearDown(self):
@@ -168,79 +203,242 @@ class BluetoothPathTests(unittest.TestCase):
             text, "\n".join(self.screen()), self.read(os.path.join(self.state, "netlink.log"))[-3000:]))
 
     # ---- tests ----
-    def test_bluetooth_path_end_to_end(self):
+    def test_iphone_modes_then_ipheth(self):
+        self.write(self.f("usb"), "USB 0\nDevice Address : 3\nVendor : 0x05ac\nProduct : 0x12af\n")
+        self.write(self.f("pf-filter_USB"), "pass quick on ecm0 all\n")
+        sock = tempfile.mkdtemp(dir="/tmp")
+        self.addCleanup(shutil.rmtree, sock)
+        os.mkdir(os.path.join(sock, "dev"))
+        self.write(os.path.join(sock, "dev/socket"), "")
+        helper = os.path.join(self.plugin, "netlink-qnx")
+        self.write(self.conf, self.read(self.conf) + "usb_sock=" + sock + "\nself=" + helper + "\nusb_risky=1\n")
+        self.write(helper, """#!/bin/sh
+if [ "$1" = usbmode ]; then
+    echo "$2" >> @FAKE@/modes
+    if [ "$2" = 0 ]; then echo "GET_MODE length=4 reply=3:3:3:0"
+    else echo "SET_MODE mode=$2 length=1 result=0"; fi
+    exit 0
+fi
+[ "$1" = ipheth ] || exit 1
+echo 'carrier=1 mac=02:03:04 dhcp=bound rx=2 tx=2' > "$5/ipheth-status"
+printf '127.0.0.1 127.0.0.2 255.255.255.240' > "$5/ipheth-lease"
+exec sleep 30
+""".replace("@FAKE@", self.fake))
+        os.chmod(helper, stat.S_IRWXU)
+        self.write(os.path.join(self.bin, "mount"), "#!/bin/sh\nexit 1\n")
+        self.write(self.f("tun"), ECM_ADDR.replace("ecm0", "tun0"))
+        self.write(os.path.join(self.bin, "ifconfig"), """#!/bin/sh
+echo "$@" >> @FAKE@/ifconfig.log
+case "$*" in
+    -l) echo lo0 ;;
+    tun0) cat @FAKE@/tun ;;
+esac
+""".replace("@FAKE@", self.fake))
         self.start()
-        self.request("path bt-phone")
-        lines = self.wait_for("Needs one coding change (PAN).")
-        self.assertEqual(lines[0], "iPhone via Bluetooth")
-        self.assertEqual(lines[1], ">> Coding: Bluetooth PAN")
-        self.assertEqual(lines[11], "coding")                                 # the Change the coding button
-        self.assertEqual(self.read(self.f("pan")).strip(), OFF)               # nothing written without Confirm
-        self.assertNotIn("setc", self.read(self.f("coding.log")))
-
-        self.request("confirm")
-        lines = self.wait_for("Restart the head unit")
-        self.assertEqual(lines[12], "undo")
-        self.assertEqual(self.read(self.f("pan")).strip(), ON)
-        backups = glob.glob(os.path.join(self.plugin, "backups", "coding-*.txt"))
-        self.assertEqual(len(backups), 1)
-        self.assertIn("PAN_PROFILE = " + OFF, self.read(backups[0]))
-        self.assertEqual(self.read(os.path.join(self.plugin, "backups", "pan-before.txt")).strip(), OFF)
-        self.assertEqual(stat.S_IMODE(os.stat(backups[0]).st_mode), 0o600)
-        self.assertTrue(os.path.exists(os.path.join(self.state, "coding-written")))
-
-        # head unit restart: RAM state is gone, the daemon starts again and picks the path up from setup.conf
-        self.stop()
-        os.unlink(os.path.join(self.state, "coding-written"))
-        self.start()
-        lines = self.wait_for("then pair in Mobile devices")
-        self.assertEqual(lines[1], "ok Coding: Bluetooth PAN")
-        self.assertEqual(lines[2], ">> Connect the iPhone")
-
-        self.write(self.f("ifconfig"), IFCONFIG + PAN_UP)                     # the iPhone pairs: pan0 comes up
-        lines = self.wait_for("Done: the internet works", timeout=40)
-        self.assertEqual(lines[1:7], ["ok Coding: Bluetooth PAN", "ok Connect the iPhone",
-                                      "ok Get an address", "ok Open the firewall",
-                                      "ok Check the internet", ""])
-        self.assertEqual(self.read(self.f("dhcp.log")).strip(), "-i pan0 -n")
-        self.assertEqual(self.read(self.f("pf-filter_BT1")), ANCHOR_RULES + "pass quick on pan0 all\n")
-
+        self.request("path usb-setup")
+        self.wait_for("Done: the internet works", timeout=90)
+        self.assertEqual(self.read(self.f("modes")).split(), ["0", "3", "5", "4", "1"])
+        report = self.read(os.path.join(self.state, "usb-setup.txt"))
+        self.assertIn("variant=E", report)
+        self.assertIn("dhcp=bound", report)
+        self.assertNotIn("127.0.", report)
+        self.assertIn("usb_variant=E", self.read(os.path.join(self.data, "setup.conf")))
+        self.assertFalse(self.read(self.f("dhcp.log")))
         self.request("reset")
-        deadline = time.time() + 10
-        while self.read(self.f("pf-filter_BT1")) != ANCHOR_RULES and time.time() < deadline:
-            time.sleep(0.2)
-        self.assertEqual(self.read(self.f("pf-filter_BT1")), ANCHOR_RULES)    # the anchor as the BT stack had it
-        self.wait_for("Choose how the internet")
+        self.wait_for("No path chosen")
+        self.assertIn("tun0 destroy", self.read(self.f("ifconfig.log")))
+        self.assertIn("delete default 127.0.0.2", self.read(self.f("route.log")))
 
-        self.request("restore-coding")
-        self.wait_for("Coding restored: PAN off")
-        self.assertEqual(self.read(self.f("pan")).strip(), OFF)
-
-    def test_write_that_does_not_stick_is_rolled_back(self):
-        self.write(self.f("nostick"), "")
+    def test_iphone_never_touches_the_main_stack(self):
+        """Without usb_risky=1 the main io-pkt (stock CarPlay's) and the iPhone USB mode stay untouched."""
+        self.write(self.f("usb"), "USB 0\nDevice Address : 3\nVendor : 0x05ac\nProduct : 0x12af\n")
+        sock = tempfile.mkdtemp(dir="/tmp")
+        self.addCleanup(shutil.rmtree, sock)
+        os.mkdir(os.path.join(sock, "dev"))
+        self.write(os.path.join(sock, "dev/socket"), "")
+        self.write(self.conf, self.read(self.conf) + "usb_sock=" + sock + "\n")
+        os.makedirs(self.data, exist_ok=True)
+        self.write(os.path.join(self.data, "setup.conf"), "path=usb-setup\nusb_variant=B\n")
+        self.write(os.path.join(self.bin, "mount"), """#!/bin/sh
+echo "[$SOCK] $@" >> @FAKE@/mount.log
+exit 1
+""".replace("@FAKE@", self.fake))
+        self.write(os.path.join(self.bin, "ifconfig"), "#!/bin/sh\n[ \"$*\" = -l ] && echo lo0\nexit 0\n")
         self.start()
-        self.request("path bt-phone")
-        self.wait_for("Needs one coding change (PAN).")
-        self.request("confirm")
-        self.wait_for("Coding did not take: rolled back")
-        self.assertEqual(self.read(self.f("pan")).strip(), OFF)
-        log = self.read(self.f("coding.log"))
-        self.assertIn("setc PAN_PROFILE=" + ON, log)
-        self.assertIn("setc PAN_PROFILE=" + OFF, log)                         # the rollback write
-        self.assertFalse(os.path.exists(os.path.join(self.state, "coding-written")))
+        self.wait_for("All variants failed", timeout=60)
+        mounts = self.read(self.f("mount.log")).splitlines()
+        self.assertTrue(mounts)
+        self.assertFalse([m for m in mounts if m.startswith("[]")])
+        self.assertFalse(os.path.exists(self.f("modes")))
 
-    def test_hotspot_is_saved_private(self):
+    def test_iphone_fallback_and_reset(self):
+        self.write(self.f("usb"), "USB 0\nDevice Address : 3\nVendor : 0x05ac\nProduct : 0x12af\nSerial : OMIT-ME\n")
+        self.write(self.f("pf-filter_USB"), "pass quick on ecm0 all\n")
+        sock = tempfile.mkdtemp(dir="/tmp")
+        self.addCleanup(shutil.rmtree, sock)
+        os.mkdir(os.path.join(sock, "dev"))
+        self.write(os.path.join(sock, "dev/socket"), "")
+        self.write(self.conf, self.read(self.conf) + "usb_sock=" + sock + "\nusb_risky=1\n")
+        self.write(os.path.join(self.bin, "mount"), """#!/bin/sh
+echo "$SOCK $@" >> @FAKE@/mount.log
+[ -z "$SOCK" ] || exit 1
+touch @FAKE@/mounted
+""".replace("@FAKE@", self.fake))
+        self.write(os.path.join(self.bin, "ifconfig"), """#!/bin/sh
+echo "$@" >> @FAKE@/ifconfig.log
+case "$*" in
+    -l) if [ -f @FAKE@/mounted ]; then echo "lo0 ecm1 ecm0"; else echo "lo0 ecm1"; fi ;;
+    ecm0) cat @FAKE@/ifconfig ;;
+esac
+""".replace("@FAKE@", self.fake))
         self.start()
-        self.request("path wifi")
-        self.wait_for("choose it, type the password")
-        self.request("hotspot\nMy iPhone\nshort")
-        self.wait_for("Hotspot: name 1-32, password 8-63")
-        self.request("hotspot\nMy iPhone\nsecret123")
-        self.wait_for("ok Choose the hotspot")
-        conf = os.path.join(self.plugin, "setup.conf")
-        self.assertIn("ssid=My iPhone", self.read(conf))
-        self.assertEqual(stat.S_IMODE(os.stat(conf).st_mode), 0o600)
+        self.request("path usb-setup")
+        self.wait_for("Done: the internet works")
+        report = self.read(os.path.join(self.state, "usb-setup.txt"))
+        self.assertEqual(report.count("variant="), 2)
+        self.assertIn("variant=B", report)
+        self.assertIn("address=yes internet=yes", report)
+        self.assertNotIn("OMIT-ME", report)
+        self.assertIn("usb_variant=B", self.read(os.path.join(self.data, "setup.conf")))
+        self.stop()
+        os.unlink(self.f("mounted"))
+        self.write(self.f("ifconfig"), IFCONFIG)
+        self.write(os.path.join(self.state, "setup.txt"), "")
+        self.write(self.f("mount.log"), "")
+        self.start()
+        self.wait_for("Done: the internet works")
+        mounts = self.read(self.f("mount.log")).splitlines()
+        self.assertEqual(len(mounts), 1)
+        self.assertIn("vid=0x05ac,did=0x12af,verbose=1 /lib/devnp-usbdnet.so", mounts[0])
+        self.assertNotIn(sock, mounts[0])
+        self.request("reset")
+        self.wait_for("No path chosen")
+        self.assertIn("ecm0 destroy", self.read(self.f("ifconfig.log")))
+        self.assertNotIn("ecm1 destroy", self.read(self.f("ifconfig.log")))
 
+    def test_migration_and_automatic_lte(self):
+        old = os.path.join(self.plugin, "setup.conf")
+        self.write(old, "path=lte-usb\n")
+        os.mkdir(os.path.join(self.plugin, "backups"))
+        self.write(os.path.join(self.plugin, "backups", "pan-before.txt"), OFF)
+        self.start()
+        self.wait_for("Done: the internet works", 40)
+        self.wait_for("LTE: connected, signal 4/5, Orange")
+        for name, mode in [("", 0o700), ("backups", 0o700), ("setup.conf", 0o600), ("backups/pan-before.txt", 0o600)]:
+            self.assertEqual(stat.S_IMODE(os.stat(os.path.join(self.data, name)).st_mode), mode)
+        self.assertEqual(self.read(os.path.join(self.data, "backups", "pan-before.txt")), OFF)
+        self.assertIn("-T io-pkt -o devnum=3", self.read(self.f("mount.log")))
+        self.assertEqual(self.read(self.f("dhcp.log")).strip(), "-i ecm0 -n")
+        self.assertIn("add default 192.168.8.1", self.read(self.f("route.log")))
+        self.assertEqual(self.read(FirewalledWeb.anchor), ANCHOR_RULES + "pass quick on ecm0 all\n")
+        self.stop()
+        self.write(old, "path=wifi\n")
+        os.unlink(os.path.join(self.state, "setup.txt"))
+        self.start()
+        self.wait_for("LTE: connected")
+        self.request("reset")
+        self.wait_for("No path chosen")
+        self.assertEqual(self.read(FirewalledWeb.anchor), ANCHOR_RULES)
+        self.assertIn("delete default 192.168.8.1", self.read(self.f("route.log")))
+        self.assertIn("ecm0 127.0.0.1 delete", self.read(self.f("ifconfig.log")))
+        self.assertIn("ecm0 destroy", self.read(self.f("ifconfig.log")))
+
+    def test_setup_restored_from_installer_backup(self):
+        """An old App Installer replaced the plugin folder: the newest backup with setup.conf is taken."""
+        for stamp, path in (("100", "esp-usb"), ("300", "lte-usb")):
+            folder = os.path.join(self.deck_backup, "NetLink." + stamp)
+            os.makedirs(os.path.join(folder, "backups"))
+            self.write(os.path.join(folder, "setup.conf"), "path=%s\n" % path)
+            self.write(os.path.join(folder, "backups", "pan-before.txt"), OFF)
+        os.makedirs(os.path.join(self.deck_backup, "NetLink.900"))      # newer, but without a setup
+        self.start()
+        self.wait_for("LTE: connected", 40)
+        self.assertEqual(self.read(os.path.join(self.data, "setup.conf")).splitlines()[0], "path=lte-usb")
+        self.assertEqual(self.read(os.path.join(self.data, "backups", "pan-before.txt")), OFF)
+        self.assertEqual(stat.S_IMODE(os.stat(os.path.join(self.data, "setup.conf")).st_mode), 0o600)
+
+    def test_lte_recovers_after_stick_pulled(self):
+        """The stick goes away (unplugged, rebooted) and comes back: NetLink reconnects without the screen."""
+        self.write(os.path.join(self.plugin, "setup.conf"), "path=lte-usb\n")
+        os.makedirs(os.path.join(self.plugin, "backups"))
+        self.write(os.path.join(self.plugin, "backups", "pan-before.txt"), OFF)
+        self.start()
+        self.wait_for("LTE: connected", 40)
+        self.write(self.f("usb"), "")
+        self.write(self.f("ifconfig"), IFCONFIG)
+        self.wait_for(">> Plug in the LTE stick")
+        self.write(self.f("usb"), "USB 0\nDevice Address : 3\nVendor : 0x3566\nProduct : 0x2001\n")
+        self.wait_for("LTE: connected", 60)
+        self.assertEqual(self.read(self.f("mount.log")).count("io-pkt"), 2)
+        self.assertGreaterEqual(self.read(self.f("route.log")).count("add default 192.168.8.1"), 2)
+
+    def test_stick_seen_without_lte_path(self):
+        """No path chosen, an LTE stick in the port: the Setup screen says what the car sees."""
+        self.start()
+        self.wait_for("LTE stick in the USB port:")
+        self.wait_for("choose LTE USB modem to use it")
+        self.assertIn("setup: LTE stick in the USB port", self.read(os.path.join(self.state, "netlink.log")))
+        self.write(self.f("usb"), "USB 0\nDevice Address : 3\nClass : 0xff\nVendor : 0x12d1\nProduct : 0x1f01\n")
+        self.wait_for("USB modem, not in HiLink mode:", 20)
+        self.write(self.f("usb"), "")
+        deadline = time.time() + 20
+        while time.time() < deadline and any("USB modem" in line for line in self.screen()):
+            time.sleep(0.5)
+        self.assertFalse(any("USB modem" in line or "LTE stick in" in line for line in self.screen()))
+
+    def test_hidden_and_wrong_device(self):
+        self.write(os.path.join(self.plugin, "setup.conf"), "path=bt-phone\n")
+        self.write(self.f("usb"), "USB 0\nDevice Address : 3\nClass : 0xff\n")
+        self.start()
+        self.wait_for("No path chosen")
+        self.request("path lte-usb")
+        self.wait_for("Modem mode?")
+        self.assertFalse(os.path.exists(self.f("mount.log")))
+
+    def test_silent_esp_restarts_the_link(self):
+        """A live pump without ESP32 replies is no link: the daemon restarts it (car 2026-12-18)."""
+        self.write(self.f("usb"), "USB 0\nDevice Address : 3\nVendor : 0x10c4\nProduct : 0xea60\n")
+        sock = tempfile.mkdtemp(dir="/tmp")
+        self.addCleanup(shutil.rmtree, sock)
+        os.makedirs(os.path.join(sock, "dev"))
+        self.write(os.path.join(sock, "dev/socket"), "")
+        self.write(os.path.join(sock, "dev/tun0"), "")
+        os.makedirs(os.path.join(self.bin, "dev"))
+        self.write(os.path.join(self.bin, "dev", "serusb1"), "")
+        pump = os.path.join(self.plugin, "fake-pump")
+        self.write(pump, "#!/bin/sh\necho start >> @FAKE@/pump.log\nexec sleep 300\n".replace("@FAKE@", self.fake))
+        os.chmod(pump, stat.S_IRWXU)
+        self.write(os.path.join(self.state, "esp-status"), "ok nbt_esp32 1.1.0 wifi=up ssid=Old ip=10.0.0.2")
+        self.write(self.conf, self.read(self.conf) + "usb_sock=%s\nself=%s\nesp_quiet=3\n" % (sock, pump))
+        self.start()
+        self.request("path esp-usb")
+        deadline = time.time() + 40
+        while time.time() < deadline and self.read(self.f("pump.log")).count("start") < 2:
+            time.sleep(0.5)
+        self.assertGreaterEqual(self.read(self.f("pump.log")).count("start"), 2)
+        self.assertNotIn("Done: the internet works", "\n".join(self.screen()))
+
+    def test_esp_survives_plugin_replacement(self):
+        self.start()
+        self.request("path esp-usb")
+        self.wait_for("Plug in the ESP32")
+        self.stop()
+        os.rename(self.plugin, self.plugin + "-old")
+        os.mkdir(self.plugin)
+        self.write(self.conf, self.read(os.path.join(self.plugin + "-old", "netlink.conf")))
+        os.unlink(os.path.join(self.state, "setup.txt"))
+        self.start()
+        self.wait_for("Plug in the ESP32")
+
+    def test_static_fallback(self):
+        os.unlink(self.f("ifconfig.lease"))
+        self.start()
+        self.request("path lte-usb")
+        self.wait_for("LTE: connected", 40)
+        self.assertIn("ecm0 192.168.8.100 netmask 255.255.255.0 up", self.read(self.f("ifconfig.log")))
+        self.request("reset")
+        self.wait_for("No path chosen")
+        self.assertIn("ecm0 192.168.8.100 delete", self.read(self.f("ifconfig.log")))
 
 if __name__ == "__main__":
     unittest.main()

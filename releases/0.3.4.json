@@ -1,0 +1,12 @@
+{
+  "name": "NetLink",
+  "version": "0.3.4",
+  "sha256": "b5303601f5d621455aeb584a52090198eb20acca9d6cadd28be037872d5df3ee",
+  "bytes": 154804,
+  "files": 7,
+  "released": "2026-12-16",
+  "notes": [
+    "Setup: pick your hotspot from the list the ESP32 sees, type only the password; Type the name for anything else"
+  ],
+  "requires": []
+}

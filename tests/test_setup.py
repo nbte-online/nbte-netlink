@@ -1,4 +1,4 @@
-"""NetLink Setup host tests: the step plans of the four internet paths (nl_setup.c) and the parsers of the tool output
+"""NetLink Setup host tests: the step plans of the USB paths (nl_setup.c) and the parsers of the tool output
 the daemon reads (coding shell, ifconfig, usb -v, the wpa_supplicant config).
 
     python3 -m unittest discover -s NetLink/tests        (from apps/)
@@ -89,9 +89,7 @@ class Tmp(unittest.TestCase):
 
 class PlanTests(unittest.TestCase):
     def test_screen_rows_fit_the_label_width(self):
-        cases = [("bt-phone",), ("bt-phone", "pan=0"), ("bt-phone", "pan=1", "written=1"), ("esp-bt", "pan=1"),
-                 ("bt-phone", "coding_error=1"), ("wifi",), ("wifi", "hotspot=1"),
-                 ("wifi", "hotspot=1", "joined=1", "iface=wlan0", "ip=172.20.10.3", "checked=1"),
+        cases = [("lte-usb",), ("lte-usb", "usb=1"), ("lte-usb", "usb=1", "stack=1"),
                  ("esp-usb", "usb=1", "stack=1", "iface=ecm1", "ip=192.168.7.2", "hotspot=1", "told=1", "checked=1"),
                  ("esp-usb", "usb=1", "stack=1", "iface=ecm1", "ip=192.168.7.2", "hotspot=1", "told=1", "online=1")]
         for case in cases:
@@ -100,63 +98,54 @@ class PlanTests(unittest.TestCase):
             for line in lines:
                 self.assertLessEqual(len(line), COLUMNS, (case, line))
 
-    def test_bluetooth_reads_the_coding_first(self):
-        action, confirm, current, user, lines = plan_user("bt-phone")
-        self.assertEqual((action, confirm, current, user), (ACT_READ, 0, 0, USER_NONE))
-        self.assertEqual(lines[0], "iPhone via Bluetooth")
-        self.assertEqual(lines[1], ">> Coding: Bluetooth PAN")
-        self.assertEqual(lines[HEADING], "Step 1/5: Coding: Bluetooth PAN")
-        self.assertEqual(lines[BUTTON], "")
+    def test_paths(self):
+        import xml.etree.ElementTree as ET
+        tree = ET.parse(os.path.join(APP, "res", "NetLink.xml"))
+        rows = tree.findall(".//hmiState[@id='840']/components/button")
+        self.assertEqual([row.get("text") for row in rows],
+                         ["ESP32 via USB", "LTE USB modem", "iPhone via USB (test)"])
+        for key in ("wifi", "esp-bt", "bt-phone"):
+            self.assertEqual(plan(key), plan("none"))
 
-    def test_coding_read_error_offers_try_again(self):
-        _, _, _, user, lines = plan_user("bt-phone", "coding_error=1")
-        self.assertEqual(user, USER_RETRY)
-        self.assertEqual(lines[BUTTON], "retry")
+    def test_iphone_plan(self):
+        self.assertIn("Plug in the iPhone", plan("usb-setup")[3][1])
+        for i in range(5):
+            facts = ["usb=1", f"variant={i}", f"failed={(1 << i) - 1}"]
+            act, _, current, rows = plan("usb-setup", *facts)
+            self.assertEqual((act, current), (ACT_USB, i + 1))
+            self.assertTrue(all(row.startswith("!!") for row in rows[2:i + 2]))
+            self.assertTrue(rows[i + 2].startswith(">>"))
+            facts.append("iface=ncm0")
+            self.assertEqual(plan("usb-setup", *facts)[0], ACT_DHCP)
+            facts.append("ip=172.20.10.2")
+            self.assertEqual(plan("usb-setup", *facts)[0], ACT_CHECK)
+            act, _, current, rows = plan("usb-setup", *facts, "online=1")
+            self.assertEqual((act, current), (ACT_NONE, 6))
+            self.assertTrue(all(row.startswith("--") for row in rows[i + 3:7]))
+        act, _, _, rows = plan("usb-setup", "usb=1", "variant=4", "failed=31")
+        self.assertEqual(act, ACT_NONE)
+        self.assertIn("Diag", rows[8])
 
-    def test_coding_is_written_only_after_the_users_yes(self):
-        action, confirm, _, user, lines = plan_user("bt-phone", "pan=0")
-        self.assertEqual((action, confirm, user), (ACT_NONE, 1, USER_CODING))
-        self.assertEqual(lines[BUTTON], "coding")
-        self.assertIn("can be undone", lines[8])
-        action, confirm, _, user, _ = plan_user("bt-phone", "pan=0", "confirmed")
-        self.assertEqual((action, confirm, user), (ACT_WRITE, 1, USER_NONE))
+    def test_lte_plan(self):
+        self.assertIn("No USB device", plan("lte-usb")[3][7])
+        self.assertEqual(plan("lte-usb", "usb=1")[0], ACT_USB)
+        facts = ["usb=1", "stack=1", "iface=ecm0"]
+        self.assertEqual(plan("lte-usb", *facts)[0], ACT_FIREWALL)
+        self.assertEqual(plan("lte-usb", *facts, "firewall=1")[0], ACT_DHCP)
+        self.assertEqual(plan("lte-usb", *facts, "firewall=1", "ip=192.168.8.100")[0], ACT_CHECK)
 
-    def test_after_the_write_it_asks_for_a_restart(self):
-        action, _, current, lines = plan("bt-phone", "pan=1", "written=1", "backup=1")
-        self.assertEqual((action, current), (ACT_NONE, 0))
-        self.assertIn("Restart the head unit", lines[7])
-        self.assertIn("volume knob", lines[8])
-        self.assertEqual(lines[UNDO], "undo")
-
-    def test_bluetooth_walks_to_internet(self):
-        _, _, current, lines = plan("bt-phone", "pan=1")
-        self.assertEqual(current, 1)                                                   # waiting for pan0
-        self.assertEqual(lines[HEADING], "Step 2/5: Connect the iPhone")
-        self.assertIn("pair in Mobile devices", lines[8])
-        self.assertEqual(plan("bt-phone", "pan=1", "iface=pan0")[0], ACT_DHCP)
-        self.assertEqual(plan("bt-phone", "pan=1", "iface=pan0", "ip=172.20.10.4")[0], ACT_FIREWALL)
-        action, _, _, lines = plan("bt-phone", "pan=1", "iface=pan0", "ip=172.20.10.4", "firewall=1")
-        self.assertEqual(action, ACT_CHECK)
-        self.assertEqual(lines[5], ">> Check the internet")
-        action, _, current, lines = plan("bt-phone", "pan=1", "iface=pan0", "ip=172.20.10.4", "online=1")
-        self.assertEqual((action, current), (ACT_NONE, 5))
-        self.assertEqual([l[:2] for l in lines[1:6]], ["ok"] * 5)
-        self.assertEqual(lines[HEADING], "Done: the internet works")
-        self.assertEqual(lines[UNDO], "")
-
-    def test_esp_bluetooth_names_the_esp(self):
-        lines = plan("esp-bt", "pan=1")[3]
-        self.assertEqual(lines[2], ">> Connect the ESP32")
-        self.assertIn("NBTE-Link", lines[7])
-
-    def test_wifi_needs_the_hotspot_then_joins(self):
-        action, _, _, user, lines = plan_user("wifi")
-        self.assertEqual((action, user), (ACT_NONE, USER_HOTSPOT))
-        self.assertIn("hotspot", lines[7])
-        self.assertEqual(lines[BUTTON], "hotspot")
-        action, _, _, user, _ = plan_user("wifi", "hotspot=1")
-        self.assertEqual((action, user), (ACT_JOIN, USER_HOTSPOT))                     # a wrong password can be fixed
-        self.assertEqual(plan("wifi", "hotspot=1", "joined=1", "iface=wlan0")[0], ACT_DHCP)
+    def test_hilink_xml(self):
+        def line(sim, bars, code):
+            state = (f"<SimStatus>{sim}</SimStatus><SignalIcon>{bars}</SignalIcon>"
+                     f"<ConnectionStatus>{code}</ConnectionStatus>")
+            return setup_host("lte", state, "<FullName>Orange</FullName>").strip()
+        self.assertEqual(line(1, 4, 901), "LTE: connected, signal 4/5, Orange")
+        self.assertIn("connecting", line(1, 2, 900))
+        self.assertIn("disconnected", line(1, 5, 902))
+        self.assertIn("no SIM", line(0, 0, 902))
+        self.assertIn("PIN required", line(2, 0, 902))
+        self.assertIn("no signal", line(1, 0, 902))
+        self.assertIn("unavailable", setup_host("lte", "<SimStatus>1", ""))
 
     def test_esp_usb_order(self):
         self.assertEqual(plan("esp-usb")[:3], (ACT_NONE, 0, 0))
@@ -228,6 +217,34 @@ class ToolOutputTests(Tmp):
         self.assertEqual(setup_host("ifconfig", path, "ecm", "ecm0").strip(), "ecm1 -")
         self.assertEqual(setup_host("ifconfig", path, "wlan").strip(), "none")
 
+    def test_iphone_descriptors(self):
+        sample = USB_EMULATOR + """Device Address             : 4
+Class                      : 0x00
+Vendor                     : 0x05ac (Apple Inc.)
+Product                    : 0x12a8 (iPhone)
+Serial Number              : OMIT-ME
+  Interface Number         : 0
+    Class                  : 0x02 (Communication)
+    Subclass               : 0x0d
+    Protocol               : 0x00
+  Interface Number         : 1
+    Class                  : 0x02
+    SubClass               : 0x06
+    Protocol               : 0x00
+  Interface Number         : 2
+    Class                  : 0xff
+    Subclass               : 0xfd
+    Protocol               : 0x01
+Device Address             : 5
+  Interface Number         : 0
+    Class                  : 0x03
+    Subclass               : 0x01
+    Protocol               : 0x02
+"""
+        self.assertEqual(setup_host("iphone", self.file(sample)).strip(), "12a8 02/0d/00 02/06/00 ff/fd/01")
+        for bad in (sample.replace("12a8", "12b0"), sample.replace("05ac", "1234")):
+            self.assertEqual(setup_host("iphone", self.file(bad)).strip(), "0000")
+
     def test_usb_finds_the_network_device(self):
         path = self.file(USB_EMULATOR)
         self.assertEqual(setup_host("usb", path).strip(), "0 1")
@@ -238,6 +255,15 @@ class ToolOutputTests(Tmp):
         text = USB_EMULATOR + "Device Address             : 3\nVendor                     : 0x303a (Espressif)\n" \
                               "Class                      : 0x00 (Independent per interface)\n"
         self.assertEqual(setup_host("usb", self.file(text), "0:1").strip(), "0 3")
+
+    def test_lte_stick_in_the_port(self):
+        def plugged(text):
+            return setup_host("lteplug", self.file(text)).strip()
+        self.assertEqual(plugged(USB_EMULATOR), "0")
+        self.assertEqual(plugged("USB 0\nDevice Address : 3\nVendor : 0x12d1\nProduct : 0x14db\n"), "1")
+        self.assertEqual(plugged("USB 0\nDevice Address : 3\nVendor : 0x12d1\nProduct : 0x1f01\n"), "2")
+        self.assertEqual(plugged("USB 0\nDevice Address : 3\nVendor : 0x05ac (Apple)\nProduct : 0x12a8\n"), "0")
+        self.assertEqual(plugged("USB 0\nDevice Address : 3\nVendor : 0x303a\nClass : 0x02\nSubclass : 0x06\n"), "0")
 
     def test_usb_serial_bridge(self):
         cp2102 = USB_EMULATOR + "Device Address             : 2\nVendor                     : 0x10c4 (Silicon Labs)\n" \

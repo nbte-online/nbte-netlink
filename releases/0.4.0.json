@@ -1,0 +1,14 @@
+{
+  "name": "NetLink",
+  "version": "0.4.0",
+  "sha256": "23cdb1cfc9793ac6b8e73078e1c47e5fbee812f8a5c1e9b4d27c634622a800c9",
+  "bytes": 171346,
+  "files": 7,
+  "released": "2026-12-16",
+  "notes": [
+    "Setup kept in /var/opt/netlink across updates",
+    "Setup screen shows an LTE stick in the USB port",
+    "Fixes the head-unit build"
+  ],
+  "requires": []
+}

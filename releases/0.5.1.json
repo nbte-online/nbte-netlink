@@ -1,0 +1,12 @@
+{
+  "name": "NetLink",
+  "version": "0.5.1",
+  "sha256": "3f53865f9ec2b59128d468187c61fc1f045166a317795aaffb3f2c4af0c3a8f7",
+  "bytes": 202123,
+  "files": 7,
+  "released": "2026-12-18",
+  "notes": [
+    "iPhone USB tethering no longer takes the head unit down; a silent ESP32 is restarted and setup from scratch works after a reboot"
+  ],
+  "requires": []
+}

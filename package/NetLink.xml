@@ -14,10 +14,11 @@
       <hmiAction id="55" target="830" />
       <hmiAction id="56" target="840" />
       <!-- Setup: each path button tells the daemon the path (raAction) and opens the steps screen 850 -->
-      <combinedAction id="700"><actions><raAction id="701" /><hmiAction id="702" target="850" /></actions></combinedAction>
-      <combinedAction id="703"><actions><raAction id="704" /><hmiAction id="705" target="850" /></actions></combinedAction>
       <combinedAction id="706"><actions><raAction id="707" /><hmiAction id="708" target="850" /></actions></combinedAction>
       <combinedAction id="709"><actions><raAction id="710" /><hmiAction id="711" target="850" /></actions></combinedAction>
+      <combinedAction id="760">
+        <actions><raAction id="761" /><hmiAction id="762" target="850" /></actions>
+      </combinedAction>
       <raAction id="712" />
       <raAction id="713" />
       <raAction id="714" />
@@ -67,6 +68,7 @@
       <raListModel id="731" />
       <raDataModel id="743" />
       <raDataModel id="750" />
+      <raDataModel id="751" />
       <raDataModel id="941" />
       <raDataModel id="942" />
       <raDataModel id="943" />
@@ -92,6 +94,7 @@
           <!-- the summary; the other rows are on the Network (820) and Location (830) screens -->
           <label id="881" model="81" text="Internet: not checked yet"><properties><property id="2" value="false"/></properties></label>
           <label id="899" model="91" text="Starting..."><properties><property id="2" value="false"/></properties></label>
+          <label id="890" model="751" text=" " />
           <button id="801" action="51" text="Check now" />
           <button id="803" action="54" text="Network" />
           <button id="804" action="55" text="Location and weather" />
@@ -119,17 +122,16 @@
       <hmiState id="840" parentId="800" text="Internet setup">
         <components>
           <label id="845" text="How does the internet come in?"><properties><property id="2" value="false"/></properties></label>
-          <button id="841" action="700" text="iPhone via Bluetooth" />
-          <button id="842" action="703" text="iPhone Wi-Fi hotspot" />
           <button id="843" action="706" text="ESP32 via USB" />
-          <button id="844" action="709" text="ESP32 via Bluetooth" />
+          <button id="844" action="709" text="LTE USB modem" />
+          <button id="846" action="760" text="iPhone via USB (test)" />
         </components>
       </hmiState>
-      <!-- the chosen path as a wizard: the current step's heading (750: "Step 2/5: Connect the iPhone"), what to do
+      <!-- the chosen path as a wizard: the current step's heading (750: "Step 2/5: Bring up ecm0"), what to do
            now (727, 728) and only the one button that step needs (Change the coding / Enter hotspot name / Try
            again); Undo the coding change only when there is a coding backup. setup.txt lines: title (720), 6 steps
            (721..726), 2 hints (727, 728), status (729), heading (750), the button key, the undo flag.
-           860 lists all steps with their marks; the status shows on 850 when the step has one hint row -->
+           860 lists all steps with their marks; the status (751) shows on 850 under the buttons -->
       <hmiState id="850" parentId="840" text="Setup">
         <components>
           <label id="856" model="750" text=" "><properties><property id="2" value="false"/></properties></label>
@@ -141,6 +143,7 @@
           <button id="862" action="715" text="All steps" />
           <button id="863" action="713" text="Start over" />
           <button id="864" action="714" text="Undo the coding change" />
+          <label id="859" model="751" text=" " />
         </components>
       </hmiState>
       <hmiState id="860" parentId="850" text="All steps">

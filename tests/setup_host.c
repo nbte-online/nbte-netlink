@@ -31,6 +31,8 @@ static void set_fact(NlFacts *f, const char *k, const char *v) {
     else if (!strcmp(k, "coding_error")) f->coding_error = n;
     else if (!strcmp(k, "written")) f->coding_written = n;
     else if (!strcmp(k, "hotspot")) f->hotspot_known = n;
+    else if (!strcmp(k, "variant")) f->usb_variant = n;
+    else if (!strcmp(k, "failed")) f->usb_failed = n;
     else if (!strcmp(k, "usb")) f->usb_found = n;
     else if (!strcmp(k, "stack")) f->usb_stack = n;
     else if (!strcmp(k, "joined")) f->joined = n;
@@ -47,6 +49,12 @@ static void set_fact(NlFacts *f, const char *k, const char *v) {
 int main(int argc, char **argv) {
     if (argc < 2) return 64;
     const char *c = argv[1];
+    if (!strcmp(c, "lte") && argc == 4) {
+        char out[128];
+        nl_lte_line(argv[2], argv[3], out, sizeof out);
+        puts(out);
+        return 0;
+    }
     if (!strcmp(c, "plan") && argc >= 3) {
         NlFacts f;
         NlPlan p;
@@ -89,11 +97,21 @@ int main(int argc, char **argv) {
             printf("none\n");
         return 0;
     }
+    if (!strcmp(c, "iphone") && argc >= 3) {
+        char classes[512];
+        int pid = nl_usb_iphone(slurp(argv[2]), classes, sizeof classes);
+        printf("%04x %s\n", pid, classes);
+        return 0;
+    }
     if (!strcmp(c, "usb") && argc >= 3) {
         int busy[8], n = 0, bus, dev;
         for (int i = 3; i < argc && n < 8; i++) busy[n++] = NL_USB_ID(atoi(argv[i]), atoi(strchr(argv[i], ':') + 1));
         if (nl_usb_find_net(slurp(argv[2]), busy, n, &bus, &dev)) printf("%d %d\n", bus, dev);
         else printf("none\n");
+        return 0;
+    }
+    if (!strcmp(c, "lteplug") && argc == 3) {
+        printf("%d\n", nl_usb_lte_plugged(slurp(argv[2])));
         return 0;
     }
     if (!strcmp(c, "serial") && argc == 3) {

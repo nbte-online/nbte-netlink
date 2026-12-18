@@ -1,0 +1,12 @@
+{
+  "name": "NetLink",
+  "version": "0.5.0",
+  "sha256": "56e4bbf7ea1bb92f13a3becb2b1e6b87ec805a7c0ca5e38cd3fd3df110a4dd6e",
+  "bytes": 200883,
+  "files": 7,
+  "released": "2026-12-16",
+  "notes": [
+    "Setup: iPhone via USB (test), variants A-E with a report; the status row under the buttons"
+  ],
+  "requires": []
+}
