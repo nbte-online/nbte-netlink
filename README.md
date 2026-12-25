@@ -18,6 +18,14 @@ The main screen shows:
 The check itself only reads. Traffic is plain HTTP (no TLS on the head unit yet), coordinates are rounded to 0.01°,
 User-Agent `NetLink/0.1`, no personal data in requests.
 
+## Status (2026-12-20)
+
+- Works on the car: internet through an ESP32 board sharing an iPhone hotspot: "Internet: OK", Weather updated.
+- Not yet on the car: internet from an iPhone over the USB cable. 0.5.0 took the head unit down in that test; the
+  cause is not proven. 0.5.1 stopped an endless loop, 0.5.3 no longer starts a USB transfer again
+  while it is still running (with a keyboard this crashed the emulator's USB server). Not yet tried with a real
+  iPhone. Bluetooth and direct Wi-Fi failed on the car.
+
 ## Setup
 
 Internet → Setup offers three choices.
@@ -188,3 +196,7 @@ serial chip; no SSH and no coding change are needed.
   first), so a wrong hotspot name is visible on the car screen.
 - Checked on the bench (laptop as the head unit): ping, UDP and DNS through the board's NAT. Still to check on the
   car: the tun device path under the `/nbte` stack (`slip_tun=` in `netlink.conf` overrides it).
+
+## Contact
+
+Questions, ideas, bug reports: info@nbte.online. Install the apps on your car: [nbte.online](https://nbte.online).

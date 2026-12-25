@@ -215,6 +215,11 @@ class ScreenTests(unittest.TestCase):
         self.assertEqual(core("screen", "phase=2", "next_s=-1", "gave_up=10").split("\n")[self.LAST],
                          "10 tries failed: Check now")
 
+    def test_screens_without_a_result_say_why(self):
+        for args, why in (((), "Not checked yet: press Check now"), (("phase=1",), "Checking...")):
+            lines = core("screen", *args).split("\n")
+            self.assertEqual((lines[1], lines[4]), (why, why))                 # "Network", "Location and weather"
+
     def test_rows_fit_the_screen(self):
         widest = ("phase=2", "online=1", "stack=/idrive", "local_ip=255.255.255.255", "dns=255.255.255.255 (udp)",
                   "dns_ms=9999", "tcp_ms=9999", "have_loc=1", "loc_src=manual", "lat_e4=-899999", "lon_e4=-1799999",

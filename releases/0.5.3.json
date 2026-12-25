@@ -1,0 +1,13 @@
+{
+  "name": "NetLink",
+  "version": "0.5.3",
+  "sha256": "4f839d99b0dbd87108726fb7d4db020f237ad5b540ba8567ee0f3a684b03a626",
+  "bytes": 205329,
+  "files": 7,
+  "released": "2026-12-25",
+  "notes": [
+    "iPhone over USB: every transfer is waited for or cancelled"
+  ],
+  "requires": [],
+  "commit": "07f246a3628239adc5b734056680eda19830d2e9"
+}

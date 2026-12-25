@@ -1,0 +1,13 @@
+{
+  "name": "NetLink",
+  "version": "0.5.2",
+  "sha256": "1b03c2604df6a1a54eac593b2584ba249de559e1c1c2593845b25c077e329761",
+  "bytes": 204229,
+  "files": 7,
+  "released": "2026-12-23",
+  "notes": [
+    "Keeps working after the head unit's network restarts"
+  ],
+  "requires": [],
+  "commit": "f4bb7d1e583457bc7ce121856de95331c18b4309"
+}

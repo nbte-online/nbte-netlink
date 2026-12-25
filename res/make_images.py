@@ -15,7 +15,6 @@ sys.path.insert(0, os.path.join(HERE, "..", "vendor"))     # the nbte package (v
 from nbte import lineicon  # noqa: E402
 
 ENTRY_ICON = 57001
-SWAP_RB = True               # the HMI plugin image path shows red and blue exchanged (see Weather/res/make_db.py)
 
 
 def main(argv):
@@ -23,7 +22,7 @@ def main(argv):
     os.makedirs(out, exist_ok=True)
     path = os.path.join(out, "NetLink_ALL_Images.zip")
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
-        z.writestr("%d.png" % ENTRY_ICON, lineicon.icon_png("globe", swap_rb=SWAP_RB))
+        z.writestr("%d.png" % ENTRY_ICON, lineicon.icon_png("globe"))
     print("wrote %s" % path)
 
 
