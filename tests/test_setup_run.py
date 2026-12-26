@@ -203,6 +203,19 @@ class UsbPathTests(unittest.TestCase):
             text, "\n".join(self.screen()), self.read(os.path.join(self.state, "netlink.log"))[-3000:]))
 
     # ---- tests ----
+    def try_variants(self, text, timeout=150):
+        """Press Try again before each next iPhone variant until the screen shows `text`."""
+        end = time.time() + timeout
+        while time.time() < end:
+            screen = self.screen()
+            if text in str(screen):
+                return
+            if "Try again starts" in str(screen):
+                self.request("retry")
+                time.sleep(2)
+            time.sleep(0.2)
+        self.fail("timeout: %s\n%s" % (text, self.screen()))
+
     def test_iphone_modes_then_ipheth(self):
         self.write(self.f("usb"), "USB 0\nDevice Address : 3\nVendor : 0x05ac\nProduct : 0x12af\n")
         self.write(self.f("pf-filter_USB"), "pass quick on ecm0 all\n")
@@ -211,7 +224,8 @@ class UsbPathTests(unittest.TestCase):
         os.mkdir(os.path.join(sock, "dev"))
         self.write(os.path.join(sock, "dev/socket"), "")
         helper = os.path.join(self.plugin, "netlink-qnx")
-        self.write(self.conf, self.read(self.conf) + "usb_sock=" + sock + "\nself=" + helper + "\nusb_risky=1\n")
+        self.write(self.conf, self.read(self.conf) + "usb_sock=" + sock + "\nself=" + helper +
+                   "\nusb_risky=1\nusb_phone_test=1\n")
         self.write(helper, """#!/bin/sh
 if [ "$1" = usbmode ]; then
     echo "$2" >> @FAKE@/modes
@@ -236,7 +250,7 @@ esac
 """.replace("@FAKE@", self.fake))
         self.start()
         self.request("path usb-setup")
-        self.wait_for("Done: the internet works", timeout=90)
+        self.try_variants("Done: the internet works")
         self.assertEqual(self.read(self.f("modes")).split(), ["0", "3", "5", "4", "1"])
         report = self.read(os.path.join(self.state, "usb-setup.txt"))
         self.assertIn("variant=E", report)
@@ -256,20 +270,84 @@ esac
         self.addCleanup(shutil.rmtree, sock)
         os.mkdir(os.path.join(sock, "dev"))
         self.write(os.path.join(sock, "dev/socket"), "")
-        self.write(self.conf, self.read(self.conf) + "usb_sock=" + sock + "\n")
+        self.write(self.conf, self.read(self.conf) + "usb_sock=" + sock + "\nusb_phone_test=1\n")
         os.makedirs(self.data, exist_ok=True)
-        self.write(os.path.join(self.data, "setup.conf"), "path=usb-setup\nusb_variant=B\n")
+        self.write(os.path.join(self.data, "setup.conf"), "path=esp-usb\nusb_variant=B\n")
         self.write(os.path.join(self.bin, "mount"), """#!/bin/sh
 echo "[$SOCK] $@" >> @FAKE@/mount.log
 exit 1
 """.replace("@FAKE@", self.fake))
         self.write(os.path.join(self.bin, "ifconfig"), "#!/bin/sh\n[ \"$*\" = -l ] && echo lo0\nexit 0\n")
         self.start()
-        self.wait_for("All variants failed", timeout=60)
+        self.request("path usb-setup")
+        self.try_variants("All variants failed")
+        self.assertFalse(os.path.exists(os.path.join(self.data, "usb-trying")))
         mounts = self.read(self.f("mount.log")).splitlines()
         self.assertTrue(mounts)
         self.assertFalse([m for m in mounts if m.startswith("[]")])
         self.assertFalse(os.path.exists(self.f("modes")))
+
+    def phone_that_never_connects(self, conf):
+        self.write(self.f("usb"), "USB 0\nDevice Address : 3\nVendor : 0x05ac\nProduct : 0x12af\n")
+        sock = tempfile.mkdtemp(dir="/tmp")
+        self.addCleanup(shutil.rmtree, sock)
+        os.mkdir(os.path.join(sock, "dev"))
+        self.write(os.path.join(sock, "dev/socket"), "")
+        self.write(self.conf, self.read(self.conf) + "usb_sock=" + sock + "\n" + conf)
+        self.write(os.path.join(self.bin, "mount"),
+                   "#!/bin/sh\necho \"$@\" >> @FAKE@/mount.log\nexit 1\n".replace("@FAKE@", self.fake))
+        self.write(os.path.join(self.bin, "ifconfig"), "#!/bin/sh\n[ \"$*\" = -l ] && echo lo0\nexit 0\n")
+
+    def test_iphone_test_is_off_and_an_old_choice_does_not_resume(self):
+        """NetLink 0.5.3 took the test up again at every start, so a crash came back until the port was empty."""
+        self.phone_that_never_connects("")
+        os.makedirs(self.data, exist_ok=True)
+        saved = os.path.join(self.data, "setup.conf")
+        self.write(saved, "path=usb-setup\nssid=Home\npsk=12345678\n")
+        self.start()
+        self.wait_for("does not resume")
+        self.assertIn("path=none", self.read(saved))
+        self.assertIn("ssid=Home", self.read(saved))
+        self.request("path usb-setup")
+        self.wait_for("switched off")
+        time.sleep(3)
+        self.assertFalse(self.read(self.f("mount.log")))
+        self.assertFalse(os.path.exists(os.path.join(self.state, "usb-test")))
+
+    def test_iphone_variant_that_ended_in_a_restart_is_barred(self):
+        self.phone_that_never_connects("usb_phone_test=1\n")
+        mark = os.path.join(self.data, "usb-trying")
+        self.start()
+        self.request("path usb-setup")
+        self.wait_for("Trying variant A")
+        self.assertEqual(self.read(mark), "A\n")
+        self.stop()                                             # the head unit goes down in the middle of A
+        time.sleep(1)                                           # a mount already started writes its log line
+        shutil.rmtree(self.state)                               # /dev/shmem does not survive it
+        os.mkdir(self.state)
+        self.write(self.f("mount.log"), "")
+        self.start()
+        self.wait_for("Variant A ended in a restart")
+        self.assertFalse(os.path.exists(mark))
+        report = self.read(os.path.join(self.state, "usb-setup.txt"))
+        self.assertIn("A starts", report)
+        self.assertIn("A cut off by a restart", report)
+        time.sleep(3)
+        self.assertFalse(self.read(self.f("mount.log")))        # nothing starts by itself
+        self.request("path usb-setup")
+        self.wait_for("Trying variant C")
+        self.assertEqual(self.read(mark), "C\n")
+        self.assertEqual(self.read(os.path.join(self.data, "usb-crashed")), "A\n")
+
+    def test_iphone_test_stops_when_usb_stops_answering(self):
+        self.phone_that_never_connects("usb_phone_test=1\n")
+        self.start()
+        self.request("path usb-setup")
+        self.wait_for("Trying variant A")
+        self.write(os.path.join(self.bin, "usb"), "#!/bin/sh\nexit 1\n")
+        self.wait_for("All variants failed", timeout=60)
+        self.assertEqual(self.read(os.path.join(self.data, "usb-crashed")), "A\n")
+        self.assertIn("does not answer", self.read(os.path.join(self.state, "usb-setup.txt")))
 
     def test_iphone_fallback_and_reset(self):
         self.write(self.f("usb"), "USB 0\nDevice Address : 3\nVendor : 0x05ac\nProduct : 0x12af\nSerial : OMIT-ME\n")
@@ -278,7 +356,7 @@ exit 1
         self.addCleanup(shutil.rmtree, sock)
         os.mkdir(os.path.join(sock, "dev"))
         self.write(os.path.join(sock, "dev/socket"), "")
-        self.write(self.conf, self.read(self.conf) + "usb_sock=" + sock + "\nusb_risky=1\n")
+        self.write(self.conf, self.read(self.conf) + "usb_sock=" + sock + "\nusb_risky=1\nusb_phone_test=1\n")
         self.write(os.path.join(self.bin, "mount"), """#!/bin/sh
 echo "$SOCK $@" >> @FAKE@/mount.log
 [ -z "$SOCK" ] || exit 1
@@ -293,7 +371,7 @@ esac
 """.replace("@FAKE@", self.fake))
         self.start()
         self.request("path usb-setup")
-        self.wait_for("Done: the internet works")
+        self.try_variants("Done: the internet works")
         report = self.read(os.path.join(self.state, "usb-setup.txt"))
         self.assertEqual(report.count("variant="), 2)
         self.assertIn("variant=B", report)
@@ -305,7 +383,10 @@ esac
         self.write(self.f("ifconfig"), IFCONFIG)
         self.write(os.path.join(self.state, "setup.txt"), "")
         self.write(self.f("mount.log"), "")
+        os.unlink(os.path.join(self.data, "usb-trying"))        # as two minutes of a working link leave it
         self.start()
+        self.wait_for("does not resume")
+        self.request("path usb-setup")
         self.wait_for("Done: the internet works")
         mounts = self.read(self.f("mount.log")).splitlines()
         self.assertEqual(len(mounts), 1)

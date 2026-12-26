@@ -1,0 +1,14 @@
+{
+  "name": "NetLink",
+  "version": "0.5.4",
+  "sha256": "9a65f348b27829617653df0bdad9d1ebbf4b38428a6d1a98cfa3bc81171b9679",
+  "bytes": 209481,
+  "files": 7,
+  "released": "2026-12-26",
+  "notes": [
+    "The iPhone over USB test is off by default and never starts again by itself after a restart: on some cars it restarted the head unit in a loop. A step that ended in a restart is not tried again",
+    "What the test found is kept on the unit's disk"
+  ],
+  "requires": [],
+  "commit": "254e607da3b315b6a1c6e9f1463fa75c2b8b71e7"
+}

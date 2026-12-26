@@ -33,6 +33,7 @@ static void set_fact(NlFacts *f, const char *k, const char *v) {
     else if (!strcmp(k, "hotspot")) f->hotspot_known = n;
     else if (!strcmp(k, "variant")) f->usb_variant = n;
     else if (!strcmp(k, "failed")) f->usb_failed = n;
+    else if (!strcmp(k, "hold")) f->usb_hold = n;
     else if (!strcmp(k, "usb")) f->usb_found = n;
     else if (!strcmp(k, "stack")) f->usb_stack = n;
     else if (!strcmp(k, "joined")) f->joined = n;

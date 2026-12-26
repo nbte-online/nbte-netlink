@@ -18,23 +18,23 @@ The main screen shows:
 The check itself only reads. Traffic is plain HTTP (no TLS on the head unit yet), coordinates are rounded to 0.01°,
 User-Agent `NetLink/0.1`, no personal data in requests.
 
-## Status (2026-12-20)
+## Status (2026-12-26)
 
 - Works on the car: internet through an ESP32 board sharing an iPhone hotspot: "Internet: OK", Weather updated.
-- Not yet on the car: internet from an iPhone over the USB cable. 0.5.0 took the head unit down in that test; the
-  cause is not proven. 0.5.1 stopped an endless loop, 0.5.3 no longer starts a USB transfer again
-  while it is still running (with a keyboard this crashed the emulator's USB server). Not yet tried with a real
-  iPhone. Bluetooth and direct Wi-Fi failed on the car.
+- Does not work: internet from an iPhone over the USB cable. The test took the head unit down with 0.5.0 and again
+  with 0.5.3, which also took the test up at every start, so iDrive kept restarting until the iPhone was unplugged.
+  The cause is unknown. Since 0.5.4 the test is off and never resumes by itself.
+- Bluetooth and direct Wi-Fi failed on the car.
 
 ## Setup
 
-Internet → Setup offers three choices.
+Internet → Setup offers two choices, and a third one in the lab.
 
 | Path | Key | What to connect |
 |---|---|---|
 | ESP32 via USB | `esp-usb` | ESP32 with firmware that shares a phone hotspot |
 | LTE USB modem | `lte-usb` | USB stick in HiLink router mode with CDC-ECM and gateway `192.168.8.1` |
-| iPhone via USB (test) | `usb-setup` | iPhone with Personal Hotspot enabled |
+| iPhone via USB (test), off by default | `usb-setup` | iPhone with Personal Hotspot enabled |
 
 Bluetooth and direct Wi-Fi hotspot connections failed on the car. A saved selection of either is ignored.
 
@@ -42,6 +42,16 @@ For ESP32, press **Choose the hotspot**, select a network or **Type the name**, 
 **All steps** shows the full sequence. **Try again** repeats the check.
 
 ### iPhone via USB (test)
+
+**Off since 0.5.4: it can restart iDrive.** `usb_phone_test=1` in `netlink.conf` brings the button back. Then:
+
+- One variant runs at a time. The next one starts only after **Try again**.
+- Before a variant starts, its letter is saved to `/var/opt/netlink/usb-trying`. If iDrive restarts in the middle,
+  NetLink finds the letter, bars this variant for good (`usb-crashed`) and starts nothing by itself. Switching the
+  ignition off during an attempt, or in the first two minutes of a working link, bars the variant too: delete
+  `usb-crashed` to try it again.
+- After each failed variant NetLink checks that the USB service still answers. If it does not, the test ends.
+- The report is kept in `/var/opt/netlink/usb-setup.txt` and copied back for Diag after a restart.
 
 Connect the iPhone to the car by USB, unlock it, tap **Trust** and enable **Personal Hotspot**.
 For this test turn off wired CarPlay for this car on the iPhone under **Settings > General > CarPlay**.
@@ -62,7 +72,7 @@ as skipped, and a saved B or D from an older version is ignored.
 
 D and E need `libusbdi.so.2` at runtime. Neither has been tested in a car.
 Diag contains `usb-setup.txt` with USB interface classes and results, excluding the serial number.
-After a restart NetLink tries the last successful variant first.
+When the test is chosen again, NetLink tries the last successful variant first.
 
 ### LTE USB modem
 

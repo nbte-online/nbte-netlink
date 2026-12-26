@@ -124,7 +124,7 @@
           <label id="845" text="How does the internet come in?"><properties><property id="2" value="false"/></properties></label>
           <button id="843" action="706" text="ESP32 via USB" />
           <button id="844" action="709" text="LTE USB modem" />
-          <button id="846" action="760" text="iPhone via USB (test)" />
+          <button id="846" action="760" text="iPhone via USB (test)"><properties><property id="3" value="false"/></properties></button>
         </components>
       </hmiState>
       <!-- the chosen path as a wizard: the current step's heading (750: "Step 2/5: Bring up ecm0"), what to do
