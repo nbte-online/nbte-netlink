@@ -22,7 +22,7 @@ int nl_path_needs_hotspot(int path) { return path == NL_PATH_WIFI || path == NL_
 
 void nl_facts_init(NlFacts *f) {
     memset(f, 0, sizeof *f);
-    f->pan_coded = -1;
+    f->coded = -1;
 }
 
 /* ---- plans -------------------------------------------------------------------------------------------------- */
@@ -53,12 +53,14 @@ static void hints(NlPlan *p, const char *first, const char *second) {
 
 static const char *const kWait = "Automatic, please wait...";
 
-static void coding_step(Builder *b, const NlFacts *f, int confirmed) {
+static void coding_step(Builder *b, const NlFacts *f, int confirmed, const char *label, int done) {
     NlPlan *p = b->p;
-    if (!step(b, "Coding: Bluetooth PAN", f->pan_coded == 1 && !f->coding_written)) return;
-    if (f->coding_written) {
+    if (!step(b, label, done)) return;
+    if (f->coding_written && f->coding_unsure) {
+        hints(p, "The unit did not confirm it.", "Restart it, then look here again");
+    } else if (f->coding_written) {
         hints(p, "Coded. Restart the head unit:", "hold the volume knob ~30 s");
-    } else if (f->pan_coded < 0) {
+    } else if (f->coded < 0) {
         p->action = NL_ACT_READ_CODING;
         if (f->coding_error) {
             hints(p, "Could not read the coding.", "Press Try again");
@@ -66,15 +68,19 @@ static void coding_step(Builder *b, const NlFacts *f, int confirmed) {
         } else {
             hints(p, "Reading the coding...", 0);
         }
+    } else if (f->coded == 1) {                      /* only the Wi-Fi path: its proof is the interface */
+        hints(p, "Coded, waiting for the Wi-Fi.", "Nothing in 2 min? Restart again");
     } else {
         p->needs_confirm = 1;
         if (confirmed) {
             p->action = NL_ACT_WRITE_CODING;
-            hints(p, "Writing the coding...", "A backup is saved first");
-        } else {
-            hints(p, "Needs one coding change (PAN).", "Backed up first, can be undone");
-            p->user = NL_USER_CODING;
+            if (f->coding_wait) hints(p, "The unit is still starting.", "Waiting, nothing is written yet");
+            else hints(p, "Writing the coding...", "A backup is saved first");
+            return;
         }
+        p->user = NL_USER_CODING;
+        if (f->coding_lost) hints(p, "The unit dropped the change.", "Try once more, else use E-Sys");
+        else hints(p, "Needs one coding change.", 0);    /* row 2: why the last try failed, if it did */
     }
 }
 
@@ -108,7 +114,7 @@ static void hotspot_step(Builder *b, const NlFacts *f) {
 }
 
 static void plan_pan(Builder *b, const NlFacts *f, int confirmed, int esp) {
-    coding_step(b, f, confirmed);
+    coding_step(b, f, confirmed, "Coding: Bluetooth PAN", f->coded == 1 && !f->coding_written);
     if (step(b, esp ? "Connect the ESP32" : "Connect the iPhone", f->iface[0] != 0)) {
         if (esp) hints(b->p, "Power on the ESP32 NBTE-Link,", "pair it in Mobile devices");
         else hints(b->p, "iPhone: Personal Hotspot on,", "then pair in Mobile devices");
@@ -118,7 +124,8 @@ static void plan_pan(Builder *b, const NlFacts *f, int confirmed, int esp) {
     internet_step(b, f, "No internet over Bluetooth:", esp ? "is the ESP32 online?" : "is mobile data on?");
 }
 
-static void plan_wifi(Builder *b, const NlFacts *f) {
+static void plan_wifi(Builder *b, const NlFacts *f, int confirmed) {
+    coding_step(b, f, confirmed, "Coding: Wi-Fi client", f->iface[0] != 0);
     hotspot_step(b, f);
     if (step(b, "Join the hotspot", f->joined)) {
         b->p->action = NL_ACT_JOIN;
@@ -199,7 +206,7 @@ void nl_setup_plan(int path, const NlFacts *f, int confirmed, NlPlan *p) {
     case NL_PATH_LTE_USB: plan_lte(&b, f); break;
     case NL_PATH_BT_PHONE: plan_pan(&b, f, confirmed, 0); break;
     case NL_PATH_ESP_BT: plan_pan(&b, f, confirmed, 1); break;
-    case NL_PATH_WIFI: plan_wifi(&b, f); break;
+    case NL_PATH_WIFI: plan_wifi(&b, f, confirmed); break;
     case NL_PATH_ESP_USB: plan_esp_usb(&b, f); break;
     default: hints(p, "Choose how the internet comes in", 0); break;     /* row 2: the status */
     }
@@ -385,6 +392,38 @@ int nl_coding_on_value(const char *text, const char *name, char *out, int cap) {
     if (!fallback[0]) return 0;
     snprintf(out, (size_t)cap, "%s", fallback);
     return 1;
+}
+
+int nl_coding_ready(const char *text) {
+    static const char key[] = "#STATE:";
+    const char *at = strstr(text, key);
+    if (!at) return -1;
+    at += sizeof key - 1;
+    while (*at == ' ' || *at == '\t') at++;
+    return !strncmp(at, "FullyOperable", 13);
+}
+
+static int change_id(const char *text, const char *key) {
+    int id = -1;
+    size_t n = strlen(key);
+    for (const char *at = text; (at = strstr(at, key));) {
+        at += n;
+        id = *at >= '0' && *at <= '9' ? (int)strtol(at, 0, 0) : -1;      /* "0x1a#LAST ..." or "INVALID" */
+    }
+    return id;
+}
+
+int nl_coding_pending_id(const char *text) { return change_id(text, "#PENDING CHANGE_ID="); }
+int nl_coding_stored_id(const char *text) { return change_id(text, "#LAST STORED CHANGE_ID="); }
+
+int nl_coding_stored(const char *text, int pending, int before) {
+    if (strstr(text, "Store will be executed only")) return NL_STORE_REFUSED;
+    int last = nl_coding_stored_id(text), now = nl_coding_pending_id(text);
+    if (now >= 0) pending = now;
+    if (pending < 0 && last < 0) return NL_STORE_UNKNOWN;
+    /* both numbers arrive late: the ones of the previous change prove nothing about ours */
+    if (last < 0 || last == before) return NL_STORE_LATE;
+    return last == pending || pending == before ? NL_STORE_DONE : NL_STORE_LATE;
 }
 
 int nl_ifconfig_find(const char *text, const char *prefix, const char *skip, char *name, int ncap, char *ip, int icap) {

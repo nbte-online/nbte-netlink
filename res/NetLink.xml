@@ -127,7 +127,7 @@
           <label id="845" text="How does the internet come in?"><properties><property id="2" value="false"/></properties></label>
           <button id="843" action="706" text="ESP32 via USB" />
           <button id="844" action="709" text="LTE USB modem" />
-          <button id="847" action="763" text="iPhone Wi-Fi hotspot"><properties><property id="3" value="false"/></properties></button>
+          <button id="847" action="763" text="iPhone Wi-Fi hotspot" />
           <button id="846" action="760" text="iPhone via USB (test)"><properties><property id="3" value="false"/></properties></button>
         </components>
       </hmiState>

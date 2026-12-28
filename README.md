@@ -33,18 +33,23 @@ User-Agent `NetLink/0.1`, no personal data in requests.
 
 ## Setup
 
-Internet → Setup offers two choices, a third one when the head unit has a Wi-Fi client interface, and one in the lab.
+Internet → Setup offers three choices and a fourth one in the lab.
 
 | Path | Key | What to connect |
 |---|---|---|
 | ESP32 via USB | `esp-usb` | ESP32 with firmware that shares a phone hotspot |
-| iPhone Wi-Fi hotspot, only with a Wi-Fi client interface | `wifi-client` | nothing; the phone shares its hotspot |
+| iPhone Wi-Fi hotspot, after one coding change | `wifi-client` | nothing; the phone shares its hotspot |
 | LTE USB modem | `lte-usb` | USB stick in HiLink router mode with CDC-ECM and gateway `192.168.8.1` |
 | iPhone via USB (test), off by default | `usb-setup` | iPhone with Personal Hotspot enabled |
 
-**iPhone Wi-Fi hotspot** shows only when an interface from `wifi_iface=` (default `wcl,sta,mlan,wlan`) exists. The stock
-service creates `wcl0` when `WLAN_CLIENT` is coded active; NetLink does not change that coding. Type the hotspot's name and
-password; NetLink starts `wpa_supplicant -D wext`, opens the firewall for the interface and asks for an address.
+**iPhone Wi-Fi hotspot** needs an interface from `wifi_iface=` (default `wcl,sta,mlan,wlan`). The stock service creates
+`wcl0` only when `WLAN_CLIENT` is coded active. Without it the first step offers **Change the coding**. NetLink writes only
+after you press it: it waits until the unit is ready to store (`FullyOperable`), saves the whole coding group in
+`/var/opt/netlink/backups`, writes the one value and compares the change numbers to see whether it was really stored. If
+not, it puts the old value back. Then restart the head unit. If the change is gone after the restart, NetLink says so and
+E-Sys remains. **Undo the coding change** writes the old value back. Not proven on a car yet.
+
+Then type the hotspot's name and password; NetLink starts `wpa_supplicant -D wext`, opens the firewall for the interface and asks for an address.
 Bluetooth failed on the car. A selection of Bluetooth or Wi-Fi saved by an old version is ignored.
 
 For ESP32, press **Choose the hotspot**, select a network or **Type the name**, then enter the password.
@@ -137,7 +142,7 @@ grandchild).
 | `src/netlink_app.cpp` | HMI plugin `libNetLink.so` (file `NetLink`): summary + Check now + Network + Location and weather + Setup + About |
 | `res/NetLink.xml`, `res/NetLink.manifest` | screens 800 / 810 / 820 / 830 / 840 / 850 / 860 / 870 / 900 / 920, Etch id 413 |
 | `tools/screen_review.py` | sheet of the main screens in the emulator, compared with `docs/img/netlink-screen-0.3.0.png` |
-| `tools/emu-coding.sh` | emulator-only stand-in for `sysetshellevo` (`coding_shell=`), values in `/dev/shmem/emu-coding` |
+| `tools/emu-coding.sh` | emulator-only stand-in for `sysetshellevo` (`coding_shell=`), values in `/dev/shmem/emu-coding.*` |
 | `tests/` | `core_host.c`, `setup_host.c` (CLIs for the pure functions), `test_netlink.py`, `test_setup.py`, `test_setup_run.py` |
 
 `./build.sh` builds everything and stages the plugin folder in `../../packages/NetLink` (NetLink, netlink-qnx,

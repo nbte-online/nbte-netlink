@@ -5,13 +5,15 @@
  *   /var/opt/netlink/setup.conf             path, hotspot name and password (0600); read at start, so the path is
  *                                       reapplied after every head unit restart
  *   /var/opt/netlink/backups/coding-*.txt   the whole coding (dumpc) before each coding write
- *   /var/opt/netlink/backups/pan-before.txt the PAN value before our first write (kept, never overwritten)
+ *   /var/opt/netlink/backups/pan-before.txt, wlan-before.txt
+ *                                       the value before our first write (kept, never overwritten)
+ *   /var/opt/netlink/coding-pending.txt     "NAME=value" we wrote: compared after the restart, then removed
  *   <state>/setup-request               from the HMI, one request per write:
  *                                         "path <key>"   choose a path (esp-usb, lte-usb, none)
  *                                         "confirm"      allow the pending coding write
  *                                         "hotspot\n<name>\n<password>"
  *                                         "reset"        undo the runtime changes, forget the path
- *                                         "restore-coding"  write pan-before.txt back
+ *                                         "restore-coding"  write the saved value back
  *   <state>/setup.txt                   the Setup screen, NL_SETUP_LINES lines
  *   <state>/coding-written              RAM marker: the coding changed in this boot, restart needed
  *

@@ -335,6 +335,45 @@ Device Address             : 5
         other = self.file(text.replace("FUNC: PAN_PROFILE", "FUNC: PAN_PROFILE_X"))
         self.assertEqual(setup_host("coding-group", other, "PAN_PROFILE").strip(), "none")
 
+    def test_coding_ready(self):
+        for text, want in (("SysetShell> getstate\n#STATE: FullyOperable\n", "1"), ("#STATE: ReadOnly\n", "0"),
+                           ("#STATE: Unloaded\n", "0"), ("unknown command\n", "-1")):
+            self.assertEqual(setup_host("coding-ready", self.file(text)).strip(), want, text)
+
+    def test_coding_stored(self):
+        """The shell prints the change numbers in hex and glues the second answer to the first one."""
+        unknown, done, late, refused = range(4)
+        pending, last = "#STORED\n#PENDING CHANGE_ID=", "#LAST STORED CHANGE_ID="
+        wait = "Store will be executed only in 'FullyOperable' state.\n"
+        for text, was_pending, before, want in (
+                (pending + "0x1a" + last + "0x1a\n", -1, 0x19, (done, 0x1a, 0x1a)),
+                (pending + "0x1a" + last + "0x19\n", -1, 0x19, (late, 0x1a, 0x19)),
+                (last + "0x1a\n", 0x1a, 0x19, (done, -1, 0x1a)),
+                (pending + "0x0a" + wait, -1, 9, (refused, 0x0a, -1)),
+                (pending + "0x19" + last + "0x19\n", -1, 0x19, (late, 0x19, 0x19)),    # still the previous change
+                (pending + "INVALID" + last + "INVALID\n", -1, -1, (unknown, -1, -1)),
+                ("", -1, -1, (unknown, -1, -1))):
+            out = setup_host("coding-stored", self.file(text), str(was_pending), str(before))
+            self.assertEqual(tuple(int(n) for n in out.split()), want, text)
+
+    def test_wifi_coding_plan(self):
+        for facts, action, user, hint in (
+                ((), ACT_READ, USER_NONE, "Reading the coding"),
+                (("coding_error=1",), ACT_READ, USER_RETRY, "Could not read"),
+                (("pan=0",), ACT_NONE, USER_CODING, "Needs one coding change"),
+                (("pan=0", "lost=1"), ACT_NONE, USER_CODING, "dropped the change"),
+                (("pan=0", "confirmed"), ACT_WRITE, USER_NONE, "Writing the coding"),
+                (("pan=0", "confirmed", "wait=1"), ACT_WRITE, USER_NONE, "still starting"),
+                (("pan=1",), ACT_NONE, USER_NONE, "waiting for the Wi-Fi"),
+                (("pan=1", "written=1"), ACT_NONE, USER_NONE, "Coded. Restart"),
+                (("pan=1", "written=1", "unsure=1"), ACT_NONE, USER_NONE, "did not confirm"),
+                (("iface=wcl0",), ACT_NONE, USER_HOTSPOT, "")):
+            got, _, _, asked, lines = plan_user("wifi-client", *facts)
+            self.assertEqual((got, asked), (action, user), facts)
+            self.assertIn(hint, "\n".join(lines))
+            for line in lines:
+                self.assertLessEqual(len(line), COLUMNS, (facts, line))
+
     def test_coding_caflist_on_value(self):
         text = ("TELEFON_TELEMATIK_ONLINE.PAN_PROFILE.NICHT_AKTIV=0x00\n"
                 "TELEFON_TELEMATIK_ONLINE.PAN_PROFILE.AKTIV=0x01\n")

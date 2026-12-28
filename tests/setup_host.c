@@ -27,8 +27,11 @@ static char *slurp(const char *path) {
 
 static void set_fact(NlFacts *f, const char *k, const char *v) {
     int n = atoi(v);
-    if (!strcmp(k, "pan")) f->pan_coded = n;
+    if (!strcmp(k, "pan")) f->coded = n;
     else if (!strcmp(k, "coding_error")) f->coding_error = n;
+    else if (!strcmp(k, "unsure")) f->coding_unsure = n;
+    else if (!strcmp(k, "wait")) f->coding_wait = n;
+    else if (!strcmp(k, "lost")) f->coding_lost = n;
     else if (!strcmp(k, "written")) f->coding_written = n;
     else if (!strcmp(k, "hotspot")) f->hotspot_known = n;
     else if (!strcmp(k, "variant")) f->usb_variant = n;
@@ -78,6 +81,13 @@ int main(int argc, char **argv) {
         char raw[128];
         int v = nl_coding_value(slurp(argv[2]), argv[3], raw, sizeof raw);
         printf("%d %s\n", v, raw);
+        return 0;
+    }
+    if (!strcmp(c, "coding-ready") && argc == 3) return printf("%d\n", nl_coding_ready(slurp(argv[2]))) < 0;
+    if (!strcmp(c, "coding-stored") && argc == 5) {
+        const char *text = slurp(argv[2]);
+        printf("%d %d %d\n", nl_coding_stored(text, atoi(argv[3]), atoi(argv[4])), nl_coding_pending_id(text),
+               nl_coding_stored_id(text));
         return 0;
     }
     if (!strcmp(c, "coding-group") && argc == 4) {

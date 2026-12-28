@@ -11,6 +11,7 @@
 static struct {
     char coding_shell[160];     /* the coding shell, reads commands on stdin */
     char pan_param[48];         /* the coding parameter of the PAN profile */
+    char wifi_param[48];        /* and the one that makes the Wi-Fi client interface */
     char pan_on_value[64];      /* its "on" value when it cannot be derived from the "off" one */
     int coding_timeout_ms;
     char bt_iface[16];          /* prefix of the Bluetooth PAN interface */
@@ -54,9 +55,11 @@ static int g_plugged;            /* what nl_usb_lte_plugged saw while another pa
 static long g_next_plug_scan;
 static char g_ssid[40], g_psk[72];
 static NlFacts F;
-static char g_pan_raw[64];      /* PAN value as the coding shell printed it */
-static char g_pan_full[112];    /* GROUP.FUNC for setc / caflist (from getc), else pan_param */
-static char g_pan_group[64];
+static int g_wifi_coding;       /* the coding steps are about wifi_param, else pan_param (kept for the undo) */
+static char g_code_raw[64];     /* its value as the coding shell printed it */
+static char g_code_full[112];   /* GROUP.FUNC for setc / caflist (from getc), else the bare name */
+static char g_code_group[64];
+static int g_not_ready;         /* confirmed writes put off because the unit was still starting */
 static int g_confirmed;
 static char g_status[48];
 static long g_next[NL_ACT_CHECK + 1];
@@ -71,12 +74,15 @@ static int g_serial, g_ser_vid, g_ser_did;  /* esp-usb: a USB-serial ESP32 (no C
 static int g_serusb_pid, g_slip_pid, g_usb_kind_known, g_slip_restarts;
 static long g_slip_at;                  /* nl_now_ms() when the pump started */
 static int g_hotspot_new;               /* a hotspot was just entered: send it, even the same name (new password) */
+#define STORE_EXTRA_MS 20000            /* the shell waits 10 s after a stored change, 30 s after a state change */
+#define READY_TRIES 12                  /* a confirmed coding write waits this many tries (15 s each) for the unit */
 #define ESP_QUIET_MS 45000              /* the pump asks `status` every 10 s: this long without a reply = dead link */
 
 void nl_setup_conf_defaults(void) {
     memset(&K, 0, sizeof K);
     snprintf(K.coding_shell, sizeof K.coding_shell, "/opt/sys/bin/sysetshellevo");
     snprintf(K.pan_param, sizeof K.pan_param, "PAN_PROFILE");
+    snprintf(K.wifi_param, sizeof K.wifi_param, "WLAN_CLIENT");
     K.coding_timeout_ms = 20000;
     snprintf(K.bt_iface, sizeof K.bt_iface, "pan");
     snprintf(K.wifi_iface, sizeof K.wifi_iface, "wcl,sta,mlan,wlan");   /* wcl0: coded WLAN_CLIENT */
@@ -96,7 +102,8 @@ void nl_setup_conf_defaults(void) {
 
 int nl_setup_conf_key(const char *k, const char *v) {
 #define STR(name, field) if (!strcmp(k, name)) { snprintf(K.field, sizeof K.field, "%s", v); return 1; }
-    STR("coding_shell", coding_shell) STR("pan_param", pan_param) STR("pan_on_value", pan_on_value)
+    STR("coding_shell", coding_shell) STR("pan_param", pan_param) STR("wifi_param", wifi_param)
+    STR("pan_on_value", pan_on_value)
     STR("bt_iface", bt_iface) STR("wifi_iface", wifi_iface) STR("wifi_sock", wifi_sock)
     STR("wifi_driver", wifi_driver) STR("wpa_supplicant", wpa_supplicant) STR("pf_anchor_bt", pf_anchor_bt)
     STR("pf_anchor_wifi", pf_anchor_wifi) STR("usb_sock", usb_sock) STR("esp_addr", esp_addr)
@@ -326,89 +333,166 @@ static int coding(const char *script) {
     return r;
 }
 
+static const char *coding_param(void) { return g_wifi_coding ? K.wifi_param : K.pan_param; }
+
+static void choose_coding(int wifi) {
+    g_wifi_coding = wifi;
+    g_code_raw[0] = g_code_full[0] = g_code_group[0] = 0;
+}
+
+/* the value before our first write: what "Undo the coding change" puts back */
+static void before_path(char *dst, int cap) {
+    snprintf(dst, (size_t)cap, "%s/backups/%s-before.txt", K.data, g_wifi_coding ? "wlan" : "pan");
+}
+
+/* "NAME=value" of a change that has not been seen after a restart yet */
+static void record_path(char *dst, int cap) { snprintf(dst, (size_t)cap, "%s/coding-pending.txt", K.data); }
+
 /* getc -> 1 on, 0 off, -1 unreadable; `raw` gets the printed value */
 static int coding_get(char *raw, int cap) {
     char script[96];
-    snprintf(script, sizeof script, "getc %s\nexit\n", K.pan_param);
+    const char *name = coding_param();
+    snprintf(script, sizeof script, "getc %s\nexit\n", name);
     if (coding(script) < 0) return -1;
-    int v = nl_coding_value(g_out, K.pan_param, raw, cap);
-    if (strchr(K.pan_param, '.')) snprintf(g_pan_full, sizeof g_pan_full, "%s", K.pan_param);
-    else if (nl_coding_group(g_out, K.pan_param, g_pan_group, sizeof g_pan_group))
-        snprintf(g_pan_full, sizeof g_pan_full, "%s.%s", g_pan_group, K.pan_param);
-    if (v < 0) nl_log("setup: getc %s gave no readable value: %.120s", K.pan_param, g_out);
+    int v = nl_coding_value(g_out, name, raw, cap);
+    if (strchr(name, '.')) snprintf(g_code_full, sizeof g_code_full, "%s", name);
+    else if (nl_coding_group(g_out, name, g_code_group, sizeof g_code_group))
+        snprintf(g_code_full, sizeof g_code_full, "%s.%s", g_code_group, name);
+    if (v < 0) nl_log("setup: getc %s gave no readable value: %.120s", name, g_out);
     return v;
 }
 
-static int coding_set(const char *value) {
-    char script[160];
-    snprintf(script, sizeof script, "setc %s=%s\nstore\nexit\n", g_pan_full[0] ? g_pan_full : K.pan_param, value);
-    return coding(script);
+/* A unit that is still starting takes a change, shows it in getc and forgets it at the restart. *last gets the number
+ * of the last stored change. -> 1 write now, 0 not yet. A shell that prints no state is taken as ready. */
+static int unit_ready(int *last) {
+    if (coding("getstate\ngetlast\nexit\n") < 0) return 0;
+    *last = nl_coding_stored_id(g_out);
+    int ready = nl_coding_ready(g_out);
+    nl_log("setup: coding state: %s, last stored change %d", ready < 0 ? "not printed" : ready ? "ready" : "not ready",
+           *last);
+    return ready != 0;
+}
+
+/* setc + store -> NL_STORE_*. `last` is the number of the last stored change before it. */
+static int coding_set(const char *value, int last) {
+    char script[200];
+    const char *argv[] = {K.coding_shell, 0};
+    snprintf(script, sizeof script, "setc %s=%s\nstore\nexit\n", g_code_full[0] ? g_code_full : coding_param(), value);
+    int r = nl_run(argv, 0, script, g_out, sizeof g_out, K.coding_timeout_ms + STORE_EXTRA_MS);
+    if (r < 0) nl_log("setup: coding shell gave no end to the store");
+    int pending = nl_coding_pending_id(g_out), stored = nl_coding_stored(g_out, pending, last);
+    nl_log("setup: store: %d, change %d, stored %d, before %d", stored, pending, nl_coding_stored_id(g_out), last);
+    for (int i = 0; i < 3 && stored == NL_STORE_LATE; i++) {
+        usleep(2000000);
+        if (coding("getlast\nexit\n") < 0) continue;
+        stored = nl_coding_stored(g_out, pending, last);
+        nl_log("setup: getlast: %d, stored %d", stored, nl_coding_stored_id(g_out));
+        if (stored == NL_STORE_UNKNOWN) stored = NL_STORE_LATE;
+    }
+    return stored;
+}
+
+/* the change made before the restart is still there */
+static void coding_held(void) {
+    char path[240];
+    record_path(path, sizeof path);
+    if (access(path, F_OK) != 0) return;
+    unlink(path);
+    nl_log("setup: the coding change was kept over the restart");
+}
+
+/* the first look after the restart: is the change of the last boot still there? */
+static void compare_with_record(const char *raw) {
+    char path[240], text[160], want[160];
+    record_path(path, sizeof path);
+    if (nl_read_file(path, text, sizeof text) <= 0) return;
+    nl_trim(text);
+    snprintf(want, sizeof want, "%s=%s", coding_param(), raw);
+    if (!strcmp(text, want)) { coding_held(); return; }
+    size_t n = strlen(coding_param());
+    if (strncmp(text, coding_param(), n) || text[n] != '=') return;    /* about the other parameter */
+    F.coding_lost = 1;
+    nl_log("setup: the coding change was lost at the restart: wrote %s, now %s", text, raw);
 }
 
 static void read_coding(void) {
-    int v = coding_get(g_pan_raw, sizeof g_pan_raw);
+    int v = coding_get(g_code_raw, sizeof g_code_raw);
     F.coding_error = v < 0;
-    F.pan_coded = v;
-    if (v >= 0) {                                    /* the screen line is short; the raw value goes to the log */
-        nl_log("setup: %s = %s", K.pan_param, g_pan_raw);
-        status("PAN profile: %s", v ? "on" : "off");
-    }
+    F.coded = v;
+    if (v < 0) return;                               /* the screen line is short; the raw value goes to the log */
+    nl_log("setup: %s = %s", coding_param(), g_code_raw);
+    if (!F.coding_written) compare_with_record(g_code_raw);
 }
 
 static int save_backup(void) {
     char dir[240], path[280];
     char script[96];
-    snprintf(script, sizeof script, "dumpc %s\nexit\n", g_pan_group);   /* the group of the PAN profile */
-    if (coding(script) < 0 || strlen(g_out) < 64) return 0;
+    snprintf(script, sizeof script, "dumpc %s\nexit\n", g_code_group);      /* the whole group of the parameter */
+    const char *dot = strrchr(coding_param(), '.');
+    if (coding(script) < 0 || strlen(g_out) < 64 || !strstr(g_out, dot ? dot + 1 : coding_param())) return 0;
     snprintf(dir, sizeof dir, "%s/backups", K.data);
     mkdir(dir, 0700);
     snprintf(path, sizeof path, "%s/coding-%ld.txt", dir, (long)time(0));
     if (nl_write_private(path, g_out) != 0) return 0;
     nl_log("setup: coding backup %s (%d bytes)", path, (int)strlen(g_out));
-    snprintf(path, sizeof path, "%s/pan-before.txt", dir);
+    before_path(path, sizeof path);
     if (access(path, F_OK) != 0) {                   /* the value before our first write stays the restore point */
         char line[80];
-        snprintf(line, sizeof line, "%s\n", g_pan_raw);
+        snprintf(line, sizeof line, "%s\n", g_code_raw);
         if (nl_write_private(path, line) != 0) return 0;
     }
     return 1;
 }
 
 static int on_value(char *on, int cap) {
-    if (K.pan_on_value[0]) { snprintf(on, (size_t)cap, "%s", K.pan_on_value); return 1; }
-    if (nl_coding_on_from_off(g_pan_raw, on, cap)) return 1;
+    if (!g_wifi_coding && K.pan_on_value[0]) { snprintf(on, (size_t)cap, "%s", K.pan_on_value); return 1; }
+    if (nl_coding_on_from_off(g_code_raw, on, cap)) return 1;
     char script[140];
-    snprintf(script, sizeof script, "caflist %s.*\nexit\n", g_pan_full[0] ? g_pan_full : K.pan_param);
+    snprintf(script, sizeof script, "caflist %s.*\nexit\n", g_code_full[0] ? g_code_full : coding_param());
     if (coding(script) < 0) return 0;
-    return nl_coding_on_value(g_out, K.pan_param, on, cap);
+    return nl_coding_on_value(g_out, coding_param(), on, cap);
 }
 
-static void mark_written(void) {
-    char path[200];
+/* The unit has to restart now. The value goes to a file that outlives the restart, to be compared after it. */
+static void mark_written(const char *raw, int stored) {
+    char path[240], text[160];
     marker_path(path, sizeof path);
-    nl_write_file(path, "1\n");
+    nl_write_file(path, stored == NL_STORE_DONE ? "1\n" : "unsure\n");
+    record_path(path, sizeof path);
+    snprintf(text, sizeof text, "%s=%s\n", coding_param(), raw);
+    if (store_private(path, text) != 0) nl_log("setup: the coding record was not saved");
 }
 
-/* backup -> setc + store -> read back -> rollback when it did not stick */
+/* backup -> setc + store -> stored? -> read back -> the old value again when it did not stick */
 static void write_coding(void) {
     char on[64], raw[64];
-    g_confirmed = 0;                                 /* one attempt per Confirm */
-    if (!g_pan_raw[0]) { status("PAN value unknown: not written"); return; }
-    if (!save_backup()) { status("Coding backup failed: not written"); return; }
-    if (!on_value(on, sizeof on)) { status("No PAN on value: set pan_on_value"); return; }
-    nl_log("setup: writing %s=%s (was %s)", K.pan_param, on, g_pan_raw);
-    coding_set(on);
-    if (coding_get(raw, sizeof raw) == 1) {
-        mark_written();
-        F.pan_coded = 1;
-        snprintf(g_pan_raw, sizeof g_pan_raw, "%s", raw);
-        nl_log("setup: %s = %s", K.pan_param, raw);
-        status("Coding written: PAN on");
+    int last = -1;
+    F.coding_wait = 0;
+    if (!unit_ready(&last)) {                        /* the plan calls again while Confirm holds */
+        F.coding_wait = ++g_not_ready < READY_TRIES;
+        if (F.coding_wait) return;
+        g_confirmed = 0;
+        status("Unit not ready: nothing written");
         return;
     }
-    coding_set(g_pan_raw);
-    F.pan_coded = -1;
-    status("Coding did not take: rolled back");
+    g_confirmed = 0;                                 /* one attempt per Confirm */
+    if (!g_code_raw[0]) { status("Value unknown: not written"); return; }
+    if (!save_backup()) { status("Backup failed: not written"); return; }
+    if (!on_value(on, sizeof on)) { status("No \"on\" value: not written"); return; }
+    nl_log("setup: writing %s=%s (was %s)", coding_param(), on, g_code_raw);
+    int stored = coding_set(on, last);
+    if (coding_get(raw, sizeof raw) == 1 && stored != NL_STORE_REFUSED) {
+        mark_written(raw, stored);
+        F.coded = 1;
+        F.coding_lost = 0;
+        snprintf(g_code_raw, sizeof g_code_raw, "%s", raw);
+        nl_log("setup: %s = %s", coding_param(), raw);
+        status(stored == NL_STORE_DONE ? "Coding stored" : "Coding not confirmed");
+        return;
+    }
+    coding_set(g_code_raw, last);
+    F.coded = -1;
+    status(stored == NL_STORE_REFUSED ? "Not stored: old value back" : "Did not take: old value back");
 }
 
 /* ---- network ------------------------------------------------------------------------------------------------ */
@@ -592,8 +676,10 @@ static void probe(int online, const char *local_ip, int checks) {
     char path[200], sockdir[64];
     const char *ifc[] = {tool("ifconfig"), "-a", 0};
     marker_path(path, sizeof path);
-    F.coding_written = access(path, F_OK) == 0;
-    snprintf(path, sizeof path, "%s/backups/pan-before.txt", K.data);
+    char mark[16] = "";
+    F.coding_written = nl_read_file(path, mark, sizeof mark) > 0;
+    F.coding_unsure = !strncmp(mark, "unsure", 6);
+    before_path(path, sizeof path);
     F.coding_backup = access(path, F_OK) == 0;
     F.hotspot_known = g_ssid[0] && g_psk[0];
     F.iface[0] = F.iface_ip[0] = 0;
@@ -616,7 +702,10 @@ static void probe(int online, const char *local_ip, int checks) {
         if (g_serial && F.usb_stack && !g_hotspot_new && esp_online()) F.hotspot_known = F.esp_told = 1;
         if (g_serial && F.usb_stack && !F.online) esp_note();
     }
-    if (g_path == NL_PATH_WIFI) F.joined = nl_pid_alive(g_wpa_pid);
+    if (g_path == NL_PATH_WIFI) {
+        F.joined = nl_pid_alive(g_wpa_pid);
+        if (F.iface[0] && !F.coding_written) coding_held();
+    }
     if (!F.iface[0] || (g_path == NL_PATH_LTE_USB && !F.usb_stack)) F.firewall_open = 0;
     else if (path_anchor()[0] && nl_now_ms() >= g_next_firewall_probe) {
         F.firewall_open = firewall_has_rule();       /* the BT stack may reload its anchor: look again */
@@ -1363,28 +1452,32 @@ static void reset(void) {
 }
 
 static void restore_coding(void) {
-    char path[240], before[80], raw[64];
-    snprintf(path, sizeof path, "%s/backups/pan-before.txt", K.data);
+    char path[280], before[80], raw[64];
+    before_path(path, sizeof path);
     if (nl_read_file(path, before, sizeof before) <= 0) { status("No coding backup to restore"); return; }
     nl_trim(before);
-    coding_set(before);
+    if (coding_get(raw, sizeof raw) >= 0 && !strcmp(raw, before)) { status("The coding is already as before"); return; }
+    int before_id = -1;
+    if (!unit_ready(&before_id)) { status("Unit still starting: try again"); return; }
+    int stored = coding_set(before, before_id);
     int v = coding_get(raw, sizeof raw);
-    if (v >= 0 && !strcmp(raw, before)) {
-        mark_written();
-        nl_log("setup: %s = %s", K.pan_param, raw);
-        status("Coding restored: PAN %s", v ? "on" : "off");
+    if (v >= 0 && !strcmp(raw, before) && stored != NL_STORE_REFUSED) {
+        mark_written(raw, stored);
+        nl_log("setup: %s = %s", coding_param(), raw);
+        status(stored == NL_STORE_DONE ? "Coding restored: restart the unit" : "Restored? Restart, look again");
     } else {
         status("Restore did not take (see log)");
     }
-    F.pan_coded = -1;
+    F.coded = -1;
 }
 
 /* ---- requests from the HMI ---------------------------------------------------------------------------------- */
 static void choose(int path) {
     if (g_path != NL_PATH_NONE) reset();
     g_path = path;
+    choose_coding(path == NL_PATH_WIFI);
     nl_facts_init(&F);
-    g_confirmed = 0;
+    g_confirmed = g_not_ready = 0;
     memset(g_next, 0, sizeof g_next);
     g_next_probe = g_next_firewall_probe = 0;
     g_ip_seen[0] = 0;
@@ -1407,6 +1500,7 @@ static void handle_request(void) {
         else choose(wanted);
     } else if (!strcmp(text, "confirm")) {
         g_confirmed = 1;
+        g_not_ready = 0;
         g_next[NL_ACT_WRITE_CODING] = 0;
     } else if (!strcmp(text, "retry")) {               /* Try again: the current step's action now */
         memset(g_next, 0, sizeof g_next);
@@ -1415,7 +1509,9 @@ static void handle_request(void) {
     } else if (!strcmp(text, "reset")) {
         choose(NL_PATH_NONE);
     } else if (!strcmp(text, "restore-coding")) {
+        int wifi = g_wifi_coding;
         choose(NL_PATH_NONE);
+        choose_coding(wifi);
         restore_coding();
     } else if (!strcmp(text, "hotspot") && arg) {
         char *pass = strchr(arg, '\n'), conf[512];
@@ -1448,6 +1544,7 @@ void nl_setup_start(const char *plugin_dir, NlPostFn post) {
     if (!prepare_data()) status("Cannot prepare saved setup");
     load_conf();
     guard_start();
+    choose_coding(g_path == NL_PATH_WIFI);
     if (g_path != NL_PATH_NONE) nl_log("setup: reapplying %s", nl_path_key(g_path));
 }
 
@@ -1461,36 +1558,11 @@ static long retry_ms(int action) {
     }
 }
 
-/* The HMI offers "iPhone Wi-Fi hotspot" only with this file: the stock Wi-Fi service makes a client interface only
-   when WLAN_CLIENT is coded, and may do so long after our start. */
-static void look_for_wifi_client(void) {
-    static long next;
-    static int seen = -1;
-    long now = nl_now_ms();
-    if (now < next) return;
-    next = now + 10000;
-    char path[200], text[400], name[64], ip[32];
-    const char *ifc[] = {tool("ifconfig"), "-a", 0};
-    if (run_on(K.wifi_sock, ifc, 0, g_out, sizeof g_out, 3000)) return;
-    int found = 0;
-    snprintf(text, sizeof text, "%s", K.wifi_iface);
-    for (char *p = text; p && *p && !found;) {
-        char *comma = strchr(p, ',');
-        if (comma) *comma++ = 0;
-        found = nl_ifconfig_find(g_out, p, 0, name, sizeof name, ip, sizeof ip);
-        p = comma;
-    }
-    if (found == seen) return;
-    seen = found;
-    nl_state_path(path, sizeof path, "wifi-client");
-    if (found) { nl_write_file(path, "1\n"); nl_log("setup: Wi-Fi client interface %s", name); }
-    else unlink(path);
-}
-
 /* One USB port: when the chosen path is not LTE but a stick is in the port, say so on the Setup screen. */
 static void scan_plugged(void) {
     long now = nl_now_ms();
-    if (g_path == NL_PATH_USB_SETUP) { g_plugged = 0; return; }
+    /* the Wi-Fi path needs no USB port, and its hints (the coding, the restart) must stay readable */
+    if (g_path == NL_PATH_USB_SETUP || g_path == NL_PATH_WIFI) { g_plugged = 0; return; }
     if (g_path == NL_PATH_LTE_USB || (g_path != NL_PATH_NONE && F.usb_found)) { g_plugged = 0; return; }
     if (now < g_next_plug_scan) return;
     g_next_plug_scan = now + 10000;
@@ -1523,7 +1595,6 @@ int nl_setup_tick(int online, const char *local_ip, int checks) {
     NlPlan p;
     int want_check = 0;
     handle_request();
-    look_for_wifi_client();
     long now = nl_now_ms();
     if (g_path != NL_PATH_NONE && now >= g_next_probe) {
         if (g_path == NL_PATH_USB_SETUP) phone_probe(online, local_ip, checks);

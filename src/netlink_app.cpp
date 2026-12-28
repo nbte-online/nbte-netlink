@@ -64,7 +64,6 @@ const unsigned kActNameLetter = 716, kActNameDone = 717, kActNameSuggest = 719;
 // "Choose the hotspot" (hmiState 920, T39): the networks the ESP32 sees as buttons 921.. (labels raDataModel 941..,
 // raAction 931..); picking one opens the password; "Type the name" (718) keeps the speller for anything else
 const unsigned kIphoneButton = 846;               // on 840: "iPhone via USB (test)", hidden unless usb_phone_test=1
-const unsigned kWifiButton = 847;                 // on 840: "iPhone Wi-Fi hotspot", hidden without a client interface
 const unsigned kPickState = 920, kPickButton0 = 921, kPickAction0 = 931, kPickModel0 = 941, kPickNoteModel = 947;
 const unsigned kActPassLetter = 740, kActPassDone = 741, kActPassSuggest = 742;
 const unsigned kPollMs = 1000;
@@ -442,8 +441,6 @@ bool onScreenFocus(void*, const bmw::Parcel&) {
         char path[128];                                        // the daemon leaves it when netlink.conf allows the test
         statePath(path, sizeof path, "usb-test");
         setVisible(g_live, kIphoneButton, access(path, F_OK) == 0);
-        statePath(path, sizeof path, "wifi-client");           // there once WLAN_CLIENT is coded
-        setVisible(g_live, kWifiButton, access(path, F_OK) == 0);
         g_shown[0] = g_setupShown[0] = 0;
         showStatus(g_live);
         showSetup(g_live);

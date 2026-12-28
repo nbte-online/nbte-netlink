@@ -21,7 +21,6 @@ except ImportError:                                  # run as a top-level module
     from test_netlink import APP, DAEMON, FakeDns, FakeWeb
 
 OFF = "va_PAN_PROFILE_nicht_aktiv"
-ON = "va_PAN_PROFILE"
 ANCHOR_RULES = "pass quick on uap0 proto udp from any to any port = 67\n"
 
 IFCONFIG = "lo0: flags=8049<UP,LOOPBACK,RUNNING,MULTICAST> mtu 33192\n\tinet 127.0.0.1 netmask 0xff000000\n"
@@ -30,17 +29,30 @@ ECM_UP = "ecm0: flags=8843<UP,BROADCAST,RUNNING,SIMPLEX,MULTICAST> mtu 1500\n"
 ECM_ADDR = ECM_UP + "\tinet 127.0.0.1 netmask 0xfffffff0 broadcast 172.20.10.15\n"
 
 TOOLS = {
+    # like sysetshellevo: no line break between the two store answers, change numbers in hex, the value of `setc`
+    # is what `getc` shows even when the store only stays pending; `restart` in the test drops what was not stored
     "coding": r"""#!/bin/sh
 F=@FAKE@
+G=NETZWERK
 while read -r cmd arg; do
   echo "$cmd $arg" >> $F/coding.log
   case "$cmd" in
-    getc) echo "syset:> getc $arg"; echo "$arg = $(cat $F/pan)" ;;
-    setc) echo "${arg#*=}" > $F/pending ;;
-    store) [ -f $F/nostick ] || { [ -f $F/pending ] && mv $F/pending $F/pan; } ;;
-    dumpc) echo "TELEFON_TELEMATIK_ONLINE.PAN_PROFILE = $(cat $F/pan)"
-           echo "TELEFON_TELEMATIK_ONLINE.DUN_PROFILE = va_DUN_PROFILE_aktiv"
-           echo "HMI.HMI_BRAND = va_HMI_BRAND_bmw" ;;
+    getstate) echo "#STATE: $(cat $F/state)" ;;
+    getlast) echo "#LAST STORED CHANGE_ID=$(cat $F/last)" ;;
+    getc) printf '  NAME: %s\n  FUNC: %s\n VALUE: %s\n' $G "$arg" "$(cat $F/value)" ;;
+    setc) [ -f $F/nostick ] || echo "${arg#*=}" > $F/value; echo "#SET RESULT: OK" ;;
+    store) id=$(printf '0x%.2x' $(($(cat $F/last) + 1)))
+           if [ -f $F/refuse ]; then
+             printf "#STORED\n#PENDING CHANGE_ID=%sStore will be executed only in 'FullyOperable' state.\n" $id
+           elif [ -f $F/late ]; then
+             printf '#STORED\n#PENDING CHANGE_ID=%s#LAST STORED CHANGE_ID=%s\n' $id $(cat $F/last)
+           else
+             echo $id > $F/last; cp $F/value $F/stored
+             printf '#STORED\n#PENDING CHANGE_ID=%s#LAST STORED CHANGE_ID=%s\n' $id $id
+           fi ;;
+    dumpc) echo "setc $G.WLAN_CLIENT=$(cat $F/value)"; echo "setc $G.WLAN_AP=AKTIV"
+           echo "setc $G.WLAN_WIFI_DIRECT=AKTIV" ;;
+    caflist) echo "$G.WLAN_CLIENT.NICHT_AKTIV=0x00"; echo "$G.WLAN_CLIENT.AKTIV=0x01" ;;
     exit) exit 0 ;;
   esac
 done
@@ -127,7 +139,9 @@ class UsbPathTests(unittest.TestCase):
             p = os.path.join(self.bin, name)
             self.write(p, text.replace("@FAKE@", self.fake))
             os.chmod(p, stat.S_IRWXU)
-        self.write(self.f("pan"), OFF + "\n")
+        for name, text in (("value", "NICHT_AKTIV"), ("stored", "NICHT_AKTIV"), ("state", "FullyOperable"),
+                           ("last", "0x09")):
+            self.write(self.f(name), text + "\n")
         self.write(self.f("ifconfig"), IFCONFIG)
         self.write(self.f("ifconfig.lease"), IFCONFIG + ECM_ADDR)
         self.write(self.f("pf-filter_USB"), ANCHOR_RULES)
@@ -526,24 +540,83 @@ esac
         self.start()
         self.wait_for("Plug in the ESP32")
 
-    def test_wifi_client_after_coding(self):
-        """The stock service calls the client interface wcl0 and has it only when WLAN_CLIENT is coded."""
-        marker = os.path.join(self.state, "wifi-client")
-        with open(self.conf, "a") as f:
-            f.write("wpa_supplicant=%s\n" % os.path.join(self.bin, "wpa"))
-        self.start()
-        self.wait_for("No path chosen")
-        self.assertFalse(os.path.exists(marker))
+    def restart_unit(self):
+        """What a head unit restart does: RAM files are gone, a coding change that was only pending too."""
         self.stop()
-        self.write(self.f("ifconfig"), IFCONFIG + ECM_UP.replace("ecm0", "wcl0"))
-        self.write(self.f("ifconfig.lease"), IFCONFIG + ECM_ADDR.replace("ecm0", "wcl0"))
+        shutil.copy(self.f("stored"), self.f("value"))
+        shutil.rmtree(self.state)
+        os.mkdir(self.state)
+        self.start()
+
+    def ask_for_coding(self):
         self.start()
         self.request("path wifi-client")
-        self.wait_for("hotspot")
-        self.assertTrue(os.path.exists(marker))
+        self.wait_for("Needs one coding change")
+
+    def test_wifi_client_coding(self):
+        """Coded from the screen after Confirm, stored, kept over the restart; then the hotspot is joined."""
+        with open(self.conf, "a") as f:
+            f.write("wpa_supplicant=%s\n" % os.path.join(self.bin, "wpa"))
+        self.ask_for_coding()
+        self.assertNotIn("setc", self.read(self.f("coding.log")))
+        self.request("confirm")
+        self.wait_for("Coded. Restart the head unit")
+        self.assertIn("setc NETZWERK.WLAN_CLIENT=AKTIV\nstore", self.read(self.f("coding.log")))
+        self.assertEqual(self.read(self.f("stored")), "AKTIV\n")
+        self.assertEqual(self.read(os.path.join(self.data, "backups", "wlan-before.txt")), "NICHT_AKTIV\n")
+        record = os.path.join(self.data, "coding-pending.txt")
+        self.assertEqual(self.read(record), "WLAN_CLIENT=AKTIV\n")
+        self.restart_unit()                                  # no wcl0 yet: nothing is written again
+        self.wait_for("Coded, waiting for the Wi-Fi")
+        self.assertFalse(os.path.exists(record))
+        self.assertEqual(self.read(self.f("coding.log")).count("setc"), 1)
+        self.write(self.f("ifconfig"), IFCONFIG + ECM_UP.replace("ecm0", "wcl0"))
+        self.write(self.f("ifconfig.lease"), IFCONFIG + ECM_ADDR.replace("ecm0", "wcl0"))
+        self.wait_for("Turn on the iPhone hotspot")
         self.request("hotspot\nMy iPhone\nsecret-pass\n")
         self.wait_for("Done: the internet works", 60)
         self.assertRegex(self.read(self.f("wpa.log")), "^-i wcl0 -c .*wpa.conf -D wext")
+
+    def test_coding_waits_for_the_unit(self):
+        """A unit that is still starting would only keep the change pending: nothing is written until it is ready."""
+        self.write(self.f("state"), "ReadOnly\n")
+        self.ask_for_coding()
+        self.request("confirm")
+        self.wait_for("The unit is still starting")
+        self.assertNotIn("setc", self.read(self.f("coding.log")))
+        self.write(self.f("state"), "FullyOperable\n")
+        self.wait_for("Coded. Restart the head unit", 40)
+
+    def test_coding_refused(self):
+        self.write(self.f("refuse"), "")
+        self.ask_for_coding()
+        self.request("confirm")
+        self.wait_for("Not stored: old value back")
+        self.assertEqual(self.read(self.f("value")), "NICHT_AKTIV\n")
+        self.assertFalse(os.path.exists(os.path.join(self.data, "coding-pending.txt")))
+
+    def test_coding_did_not_take(self):
+        self.write(self.f("nostick"), "")
+        self.ask_for_coding()
+        self.request("confirm")
+        self.wait_for("Did not take: old value back")
+
+    def test_coding_lost_at_the_restart(self):
+        """The unit never says that it stored the change: say so, and say after the restart that it is gone."""
+        self.write(self.f("late"), "")
+        self.ask_for_coding()
+        self.request("confirm")
+        self.wait_for("The unit did not confirm it", 40)
+        self.restart_unit()
+        self.wait_for("The unit dropped the change")
+
+    def test_coding_undo(self):
+        self.ask_for_coding()
+        self.request("confirm")
+        self.wait_for("Coded. Restart the head unit")
+        self.request("restore-coding")
+        self.wait_for("Coding restored: restart the unit")
+        self.assertEqual(self.read(self.f("stored")), "NICHT_AKTIV\n")
 
     def test_static_fallback(self):
         os.unlink(self.f("ifconfig.lease"))

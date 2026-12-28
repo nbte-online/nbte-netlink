@@ -1,0 +1,13 @@
+{
+  "name": "NetLink",
+  "version": "0.5.7",
+  "sha256": "d45d89b3ec758b0c47a0b5e2e892e95315702eb4668b63b3a010989a59640b36",
+  "bytes": 222264,
+  "files": 7,
+  "released": "2026-12-28",
+  "notes": [
+    "The Wi-Fi client coding can be changed from the Setup screen. NetLink waits until the head unit can store it, checks that it was stored, compares it after the restart and can undo it. Not proven on a car yet."
+  ],
+  "requires": [],
+  "commit": "099f983aa251a26cb31a52bc0ed49874d0dc8085"
+}

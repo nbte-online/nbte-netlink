@@ -30,9 +30,12 @@ enum { NL_USB_NCM, NL_USB_MAIN, NL_USB_ECM, NL_USB_MODE, NL_USB_IPHETH, NL_USB_V
 
 /* What the daemon found on the head unit for the chosen path. */
 typedef struct {
-    int pan_coded;              /* PAN_PROFILE: 1 on, 0 off, -1 not read (yet or failed) */
+    int coded;                  /* the path's coding value (PAN_PROFILE or WLAN_CLIENT): 1 on, 0 off, -1 not read */
     int coding_error;           /* the coding shell did not answer or wrote nothing readable */
-    int coding_written;         /* PAN was written in this boot: the head unit has to restart */
+    int coding_written;         /* the coding was written in this boot: the head unit has to restart */
+    int coding_unsure;          /* written, but the unit did not say that it stored the change */
+    int coding_wait;            /* confirmed, but the unit is still starting and would drop a change */
+    int coding_lost;            /* the change of an earlier boot was gone after the restart */
     int hotspot_known;          /* hotspot name and password are saved */
     int usb_variant, usb_failed; /* zero-based A..E and failed bit mask */
     int usb_hold;               /* usb-setup: the next variant waits for Try again */
@@ -46,7 +49,7 @@ typedef struct {
     int firewall_open;          /* our pass rule for the interface is loaded */
     int online;                 /* the last internet check went through this path */
     int checked;                /* an internet check finished after the interface got its address */
-    int coding_backup;          /* backups/pan-before.txt exists: the coding change can be undone */
+    int coding_backup;          /* the value before our first write is saved: the change can be undone */
 } NlFacts;
 
 void nl_facts_init(NlFacts *f);
@@ -54,8 +57,8 @@ void nl_facts_init(NlFacts *f);
 /* What the daemon does for the current step (it rate-limits retries itself). */
 enum {
     NL_ACT_NONE,
-    NL_ACT_READ_CODING,         /* getc PAN_PROFILE */
-    NL_ACT_WRITE_CODING,        /* backup, setc PAN_PROFILE=<on>, store, read back; only after Confirm */
+    NL_ACT_READ_CODING,         /* getc of the path's coding value */
+    NL_ACT_WRITE_CODING,        /* backup, setc <on>, store, was it stored, read back; only after Confirm */
     NL_ACT_USB_STACK,           /* start io-pkt with devnp-ecm.so for the device, prefix /nbte */
     NL_ACT_TELL_ESP,            /* send the hotspot name and password to the ESP32 */
     NL_ACT_JOIN,                /* start wpa_supplicant for the hotspot */
@@ -113,6 +116,16 @@ int nl_coding_group(const char *text, const char *name, char *group, int cap);
 /* The "on" value of `name` among the values the coding shell lists (caflist / dumpc): "GROUP.FUNC.AKTIV=0x01" -> AKTIV,
  * else the first token that names the parameter's active state ("va_PAN_PROFILE", "aktiv", "active"). -> 1 found. */
 int nl_coding_on_value(const char *text, const char *name, char *out, int cap);
+/* `getstate` output: 1 the unit stores coding changes ("#STATE: FullyOperable"), 0 it only keeps them pending (any
+ * other state), -1 no state in the text (an older shell). */
+int nl_coding_ready(const char *text);
+/* The last "#PENDING CHANGE_ID=" / "#LAST STORED CHANGE_ID=" number (the shell prints hex, "0x1a"); -1 none/INVALID. */
+int nl_coding_pending_id(const char *text);
+int nl_coding_stored_id(const char *text);
+/* Did the unit store our change? `text` is the answer to setc + store (or a later getlast, then with the pending number
+ * of the store answer in `pending`), `before` the stored number before the write. */
+enum { NL_STORE_UNKNOWN, NL_STORE_DONE, NL_STORE_LATE, NL_STORE_REFUSED };
+int nl_coding_stored(const char *text, int pending, int before);
 
 /* First interface in `ifconfig -a` output whose name starts with `prefix` (e.g. "pan", "ecm"); `skip` (may be 0 or
  * "") is a name to pass over. -> 1 found; `ip` gets its "inet" address or "". */

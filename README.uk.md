@@ -33,18 +33,23 @@ User-Agent `NetLink/0.1`, особистих даних у запитах нем
 
 ## Setup
 
-У меню Internet → Setup доступні два варіанти, третій, якщо в блоці є клієнтський інтерфейс Wi-Fi, і ще один у лабораторії.
+У меню Internet → Setup доступні три варіанти і четвертий у лабораторії.
 
 | Шлях | Ключ | Що підключити |
 |---|---|---|
 | ESP32 via USB | `esp-usb` | ESP32 з прошивкою для роздачі інтернету з хотспоту телефона |
-| iPhone Wi-Fi hotspot, лише з клієнтським інтерфейсом Wi-Fi | `wifi-client` | нічого; телефон роздає хотспот |
+| iPhone Wi-Fi hotspot, після однієї зміни кодування | `wifi-client` | нічого; телефон роздає хотспот |
 | LTE USB modem | `lte-usb` | USB-модем у режимі роутера HiLink з CDC-ECM та шлюзом `192.168.8.1` |
 | iPhone via USB (test), типово вимкнено | `usb-setup` | iPhone з увімкненим режимом модема |
 
-**iPhone Wi-Fi hotspot** видно лише тоді, коли є інтерфейс із `wifi_iface=` (типово `wcl,sta,mlan,wlan`). Штатна служба
-створює `wcl0`, коли `WLAN_CLIENT` закодовано як активний; NetLink це кодування не змінює. Введіть назву хотспоту й
-пароль: NetLink запускає `wpa_supplicant -D wext`, відкриває фаєрвол для цього інтерфейсу й просить адресу.
+Для **iPhone Wi-Fi hotspot** потрібен інтерфейс із `wifi_iface=` (типово `wcl,sta,mlan,wlan`). Штатна служба створює
+`wcl0` лише тоді, коли `WLAN_CLIENT` закодовано як активний. Якщо його немає, перший крок пропонує **Change the coding**.
+NetLink пише тільки після натискання: чекає, доки блок готовий зберігати (`FullyOperable`), зберігає всю групу кодування
+в `/var/opt/netlink/backups`, пише одне значення і звіряє номери зміни, чи вона справді збереглася. Якщо ні, повертає
+старе значення. Далі перезапустіть блок. Якщо після перезапуску зміна зникла, NetLink про це скаже, і лишається E-Sys.
+**Undo the coding change** повертає старе значення. На авто ще не перевірено.
+
+Далі введіть назву хотспоту й пароль: NetLink запускає `wpa_supplicant -D wext`, відкриває фаєрвол для цього інтерфейсу й просить адресу.
 Bluetooth на авто не спрацював. Вибір Bluetooth чи Wi-Fi, збережений старою версією, скидається.
 
 Для ESP32 натисніть **Choose the hotspot**, виберіть мережу або **Type the name** і введіть пароль.
@@ -138,7 +143,7 @@ HiLink через HTTP GET на `192.168.8.1` за адресами `/api/webser
 | `src/netlink_app.cpp` | HMI-плагін `libNetLink.so` (файл `NetLink`): підсумок + Check now + Network + Location and weather + Setup + About |
 | `res/NetLink.xml`, `res/NetLink.manifest` | екрани 800 / 810 / 820 / 830 / 840 / 850 / 860 / 870 / 900 / 920, Etch id 413 |
 | `tools/screen_review.py` | аркуш головних екранів в емуляторі, порівняння з `docs/img/netlink-screen-0.3.0.png` |
-| `tools/emu-coding.sh` | тільки для емулятора: заміна `sysetshellevo` (`coding_shell=`), значення в `/dev/shmem/emu-coding` |
+| `tools/emu-coding.sh` | тільки для емулятора: заміна `sysetshellevo` (`coding_shell=`), значення в `/dev/shmem/emu-coding.*` |
 | `tests/` | `core_host.c`, `setup_host.c` (CLI до чистих функцій), `test_netlink.py`, `test_setup.py`, `test_setup_run.py` |
 
 `./build.sh` збирає все й кладе теку плагіна в `../../packages/NetLink` (NetLink, netlink-qnx, xml, manifest,
