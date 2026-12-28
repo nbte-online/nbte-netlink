@@ -219,6 +219,8 @@ class ToolOutputTests(Tmp):
         self.assertEqual(setup_host("ifconfig", path, "pan").strip(), "pan0 172.20.10.4")
         self.assertEqual(setup_host("ifconfig", path, "ecm", "ecm0").strip(), "ecm1 -")
         self.assertEqual(setup_host("ifconfig", path, "wlan").strip(), "none")
+        waiting = self.file("wcl0: flags=8843<UP> mtu 1500\n\tinet 0.0.0.0 netmask 0xff000000 broadcast 0.0.0.0\n")
+        self.assertEqual(setup_host("ifconfig", waiting, "wcl0").strip(), "wcl0 -")
 
     def test_iphone_descriptors(self):
         sample = USB_EMULATOR + """Device Address             : 4
@@ -367,6 +369,7 @@ Device Address             : 5
                 (("pan=1",), ACT_NONE, USER_NONE, "waiting for the Wi-Fi"),
                 (("pan=1", "written=1"), ACT_NONE, USER_NONE, "Coded. Restart"),
                 (("pan=1", "written=1", "unsure=1"), ACT_NONE, USER_NONE, "did not confirm"),
+                (("pan=1", "written=1", "undone=1"), ACT_NONE, USER_NONE, "Change undone"),
                 (("iface=wcl0",), ACT_NONE, USER_HOTSPOT, "")):
             got, _, _, asked, lines = plan_user("wifi-client", *facts)
             self.assertEqual((got, asked), (action, user), facts)
@@ -417,12 +420,16 @@ Device Address             : 5
         self.assertEqual(setup_host("speller", "02cd0001dc00").strip(), "-1")                  # lone low surrogate
         self.assertEqual(setup_host("speller", "02cd" + "0010" + "0041" * 16).strip(), "-1")    # does not fit
 
-    def test_wpa_conf(self):
-        out = setup_host("wpa", "My iPhone", "secret123")
-        self.assertIn('ssid="My iPhone"', out)
-        self.assertIn('psk="secret123"', out)
-        self.assertEqual(setup_host("wpa", "x", "short").strip(), "-1")
-        self.assertEqual(setup_host("wpa", 'a"b', "secret123").strip(), "-1")
+    def test_hotspot_ok(self):
+        def ok(name, password):
+            return setup_host("hotspot-ok", name, password).strip() == "1"
+        self.assertTrue(ok("My iPhone", "secret123"))
+        self.assertTrue(ok('a"b', "secret123"))              # the name goes to wpa_supplicant in hex
+        self.assertTrue(ok("\u0410\u0456\u0444\u043e\u043d", "secret123"))
+        self.assertFalse(ok("x", "short"))
+        self.assertFalse(ok("", "secret123"))
+        self.assertFalse(ok("x" * 33, "secret123"))
+        self.assertFalse(ok("a\nb", "secret123"))
 
 
 if __name__ == "__main__":

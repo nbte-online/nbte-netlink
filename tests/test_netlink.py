@@ -5,6 +5,7 @@ daemon (netlink-host once / serve / stop) against a local fake DNS server and a 
 """
 import json
 import os
+import re
 import shutil
 import socket
 import struct
@@ -28,6 +29,28 @@ def setUpModule():
 
 def core(*args):
     return subprocess.run([CORE, *map(str, args)], check=True, capture_output=True, text=True).stdout
+
+
+class Buttons(unittest.TestCase):
+    """0.5.5-0.5.7 drew "iPhone Wi-Fi hotspot" but registered no handler: the screen opened on the previous path."""
+
+    def test_every_button_of_the_screens_has_a_handler(self):
+        with open(os.path.join(APP, "res", "NetLink.xml"), encoding="utf-8") as f:
+            buttons = {int(n) for n in re.findall(r'<raAction id="(\d+)"', f.read())}
+        with open(os.path.join(APP, "src", "netlink_app.cpp"), encoding="utf-8") as f:
+            code = f.read()
+        numbers = {name: int(value) for name, value in re.findall(r"\b(k\w+) = (\d+)", code)}
+        handled = set()
+        for index, action in re.findall(r"^(.*)addAction\(self, ([^,]+),", code, re.M):
+            if action.startswith("kPickAction0"):
+                handled |= {numbers["kPickAction0"] + i for i in range(6)}
+            elif action == "kPaths[i].action":
+                self.assertIn("i < sizeof kPaths / sizeof kPaths[0]", index)
+                table = code[code.index("kPaths[] = {"):]
+                handled |= {int(n) for n in re.findall(r"\{(\d+), \"", table[:table.index(";")])}
+            else:
+                handled.add(numbers.get(action))
+        self.assertEqual(buttons - handled, set())
 
 
 class Tmp(unittest.TestCase):

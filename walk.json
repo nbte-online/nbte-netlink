@@ -1,0 +1,140 @@
+{
+  "lab": {
+    "setup": [
+      "python3",
+      "tools/walk_lab.py",
+      "setup"
+    ],
+    "remove": [
+      "python3",
+      "tools/walk_lab.py",
+      "remove"
+    ]
+  },
+  "stand_ins": [
+    "the coding shell (tools/emu-coding.sh): the unit's own one hangs in the emulator",
+    "the Wi-Fi radio (tools/emu_radio.c): the unit's own wpa_supplicant finds invented networks, joining always fails",
+    "a restart of the unit: the daemon starts again with empty RAM"
+  ],
+  "only_car": [
+    "the unit keeps the changed coding over its restart and brings up wcl0",
+    "the unit's own Wi-Fi driver reports a finished search and joins the hotspot",
+    "internet through the hotspot, beside CarPlay"
+  ],
+  "skip": {
+    "846": "hidden: the iPhone USB test is switched off since it restarted the unit's screen"
+  },
+  "walk": [
+    {"open": true},
+    {"press": 801, "row": 0, "expect": {"new": "/dev/shmem/netlink/netlink.log", "match": "refresh requested", "within": 90}},
+    {"press": 803, "row": 1, "expect": {"screen": true}},
+    {"back": 1},
+    {"press": 804, "row": 2, "expect": {"screen": true}},
+    {"back": 1},
+    {"press": 802, "row": 4, "expect": {"screen": true}},
+    {"back": 1},
+    {"press": 805, "row": 3, "expect": {"screen": true}},
+    {"press": 844, "row": 1, "expect": {"file": "/dev/shmem/netlink/setup.txt", "match": "\\ALTE USB modem$"}},
+    {"back": 1},
+    {"press": 843, "row": 0, "expect": {"file": "/dev/shmem/netlink/setup.txt", "match": "\\AESP32 via USB$"}},
+    {"back": 1},
+    {
+      "guest": "mv /var/opt/hmi/data/ID5/Plugins/NetLink/emu-coding.sh /var/opt/hmi/data/ID5/Plugins/NetLink/emu-coding.sh.away",
+      "why": "the coding cannot be read"
+    },
+    {"press": 847, "row": 2, "expect": {"file": "/dev/shmem/netlink/setup.txt", "match": "\\AiPhone Wi-Fi hotspot$[^\\0]*Press Try again", "within": 60}},
+    {
+      "guest": "mv /var/opt/hmi/data/ID5/Plugins/NetLink/emu-coding.sh.away /var/opt/hmi/data/ID5/Plugins/NetLink/emu-coding.sh",
+      "why": "it can be read again"
+    },
+    {"press": 866, "row": 0, "expect": {"file": "/dev/shmem/netlink/setup.txt", "match": "Needs one coding change", "within": 60}},
+    {"press": 862, "row": 1, "expect": {"screen": true}},
+    {"back": 1},
+    {"press": 861, "row": 0, "expect": {"file": "/dev/shmem/netlink/setup.txt", "match": "Coded. Restart the head unit", "within": 90}},
+    {"press": 864, "row": 2, "expect": {"new": "/dev/shmem/netlink/netlink.log", "match": "WLAN_CLIENT = NICHT_AKTIV", "within": 60}},
+    {"back": 1},
+    {"press": 847, "row": 2, "expect": {"file": "/dev/shmem/netlink/setup.txt", "match": "Change undone", "within": 60}},
+    {
+      "guest": "sh /dev/shmem/lab-restart.sh dropped",
+      "why": "the unit restarts with the old value",
+      "expect": {"file": "/dev/shmem/netlink/setup.txt", "match": "Needs one coding change", "within": 90}
+    },
+    {"press": 861, "row": 0, "expect": {"file": "/dev/shmem/netlink/setup.txt", "match": "Coded. Restart the head unit", "within": 90}},
+    {
+      "guest": "sh /dev/shmem/lab-restart.sh dropped",
+      "why": "the unit restarts and drops the change",
+      "expect": {
+        "file": "/dev/shmem/netlink/setup.txt",
+        "match": "The unit dropped the change",
+        "within": 90
+      }
+    },
+    {"press": 861, "row": 0, "expect": {"file": "/dev/shmem/netlink/setup.txt", "match": "Coded. Restart the head unit", "within": 90}},
+    {
+      "guest": "sh /dev/shmem/lab-restart.sh stored",
+      "why": "the unit restarts, the change is stored",
+      "expect": {
+        "file": "/dev/shmem/netlink/setup.txt",
+        "match": "Step 2/6: Choose the hotspot",
+        "within": 90
+      }
+    },
+    {
+      "wait": "the networks are found",
+      "expect": {
+        "file": "/dev/shmem/netlink/wifi-scan",
+        "match": "ok scan 6: iPhone",
+        "within": 60
+      }
+    },
+    {"press": 865, "row": 0, "expect": {"screen": true}},
+    {"press": 922, "row": 1, "expect": {"new": "/dev/shmem/netlink-app.log", "match": "picked from the list: 1"}},
+    {"back": 1},
+    {"press": 923, "row": 2, "expect": {"new": "/dev/shmem/netlink-app.log", "match": "picked from the list: 2"}},
+    {"back": 1},
+    {"press": 924, "row": 3, "expect": {"new": "/dev/shmem/netlink-app.log", "match": "picked from the list: 3"}},
+    {"back": 1},
+    {"press": 925, "row": 4, "expect": {"new": "/dev/shmem/netlink-app.log", "match": "picked from the list: 4"}},
+    {"back": 1},
+    {"press": 926, "row": 5, "expect": {"new": "/dev/shmem/netlink-app.log", "match": "picked from the list: 5"}},
+    {"back": 1},
+    {"press": 927, "row": 6, "expect": {"screen": true}},
+    {
+      "keys": "key:ret key:ret key:ret wheel:down wheel:down wheel:down wheel:down wheel:down wheel:down wheel:down wheel:down wheel:down wheel:down wheel:down wheel:down wheel:down wheel:down key:ret",
+      "presses": [
+        879
+      ],
+      "why": "type a name, OK",
+      "expect": {
+        "new": "/dev/shmem/netlink-app.log",
+        "match": "hotspot name: [1-9]"
+      }
+    },
+    {"back": 1},
+    {"press": 921, "row": 0, "expect": {"new": "/dev/shmem/netlink-app.log", "match": "picked from the list: 0"}},
+    {
+      "keys": "key:ret key:ret key:ret key:ret key:ret key:ret key:ret key:ret",
+      "why": "type eight letters"
+    },
+    {
+      "keys": "wheel:down wheel:down wheel:down wheel:down wheel:down wheel:down wheel:down wheel:down wheel:down wheel:down wheel:down wheel:down wheel:down wheel:down key:ret",
+      "presses": [
+        909
+      ],
+      "why": "OK",
+      "expect": {
+        "new": "/dev/shmem/netlink/netlink.log",
+        "match": "setup: Hotspot saved: iPhone"
+      }
+    },
+    {
+      "wait": "the hotspot lets nobody in",
+      "expect": {
+        "file": "/dev/shmem/netlink/setup.txt",
+        "match": "The hotspot does not let us in",
+        "within": 120
+      }
+    },
+    {"press": 863, "row": 2, "expect": {"new": "/dev/shmem/netlink/netlink.log", "match": "setup: reset \\(wifi-client\\)"}}
+  ]
+}

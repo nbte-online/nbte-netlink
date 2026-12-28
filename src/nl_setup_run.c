@@ -2,6 +2,7 @@
 #include "nl_sys.h"
 #include "nl_setup.h"
 #include "nl_setup_run.h"
+#include "nl_wpa.h"
 
 #define BIG 65536
 #define PROBE_MS 2000
@@ -19,6 +20,8 @@ static struct {
     char wifi_sock[32];         /* io-pkt stack of the Wi-Fi client, "" default */
     char wifi_driver[32];       /* wpa_supplicant -D, "" not passed */
     char wpa_supplicant[160];
+    char wpa_dir[100];          /* control sockets of the one we start, "" = <data>/wpa */
+    char wpa_stock[64];         /* the same for the one the unit may run itself, + the interface */
     char pf_anchor_bt[32], pf_anchor_wifi[32];
     char usb_sock[32];          /* our io-pkt stack for the ESP32 USB network */
     int usb_instance;           /* its io-pkt -i instance */
@@ -64,7 +67,14 @@ static int g_confirmed;
 static char g_status[48];
 static long g_next[NL_ACT_CHECK + 1];
 static long g_next_probe, g_next_firewall_probe;
-static int g_wpa_pid;
+static int g_wpa_pid;                       /* the wpa_supplicant we started */
+static int g_wpa_ours;                      /* the one we talk to is ours, not the unit's */
+static int g_network = -1;                  /* the hotspot's number in wpa_supplicant, -1 not given to it yet */
+static long g_joined_at, g_search_at, g_next_search, g_next_list;
+#define SEARCH_MS 15000
+#define SEARCH_MOST_MS 60000                /* no "done" from the radio by now: ask again */
+#define LIST_EVERY_MS 4000
+#define JOIN_UNSURE_MS 40000                /* no yes from wpa_supplicant this long: try an address all the same */
 static char g_dhcp_ifaces[3][16];   /* interfaces we started dhcp.client for (stopped on reset) */
 static int g_checks_at_ip = -1;
 static char g_ip_seen[16];
@@ -88,6 +98,7 @@ void nl_setup_conf_defaults(void) {
     snprintf(K.wifi_iface, sizeof K.wifi_iface, "wcl,sta,mlan,wlan");   /* wcl0: coded WLAN_CLIENT */
     snprintf(K.wifi_driver, sizeof K.wifi_driver, "wext");                 /* as the stock service starts it */
     snprintf(K.wpa_supplicant, sizeof K.wpa_supplicant, "/opt/conn/bin/wpa_supplicant");
+    snprintf(K.wpa_stock, sizeof K.wpa_stock, "/mnt/share/run/wpa_supplicant.");    /* + the interface */
     snprintf(K.pf_anchor_bt, sizeof K.pf_anchor_bt, "filter_BT1");
     snprintf(K.pf_anchor_wifi, sizeof K.pf_anchor_wifi, "filter_USB");
     snprintf(K.usb_sock, sizeof K.usb_sock, "/nbte");
@@ -105,7 +116,8 @@ int nl_setup_conf_key(const char *k, const char *v) {
     STR("coding_shell", coding_shell) STR("pan_param", pan_param) STR("wifi_param", wifi_param)
     STR("pan_on_value", pan_on_value)
     STR("bt_iface", bt_iface) STR("wifi_iface", wifi_iface) STR("wifi_sock", wifi_sock)
-    STR("wifi_driver", wifi_driver) STR("wpa_supplicant", wpa_supplicant) STR("pf_anchor_bt", pf_anchor_bt)
+    STR("wifi_driver", wifi_driver) STR("wpa_supplicant", wpa_supplicant)
+    STR("wpa_dir", wpa_dir) STR("wpa_stock", wpa_stock) STR("pf_anchor_bt", pf_anchor_bt)
     STR("pf_anchor_wifi", pf_anchor_wifi) STR("usb_sock", usb_sock) STR("esp_addr", esp_addr)
     STR("esp_path", esp_path) STR("tool_dir", tool_dir) STR("esp_local", esp_local) STR("slip_tun", slip_tun)
     STR("self", self)
@@ -283,6 +295,8 @@ static int prepare_data(void) {
     snprintf(path, sizeof path, "%s/backups", K.data);
     mkdir(path, 0700);
     if (chmod(path, 0700)) return 0;
+    if (!K.wpa_dir[0]) snprintf(K.wpa_dir, sizeof K.wpa_dir, "%s/wpa", K.data);
+    mkdir(K.wpa_dir, 0700);
     conf_path(path, sizeof path);
     if (access(path, F_OK) == 0) return chmod(path, 0600) == 0;
     snprintf(path, sizeof path, "%s/setup.conf", g_dir);
@@ -454,10 +468,10 @@ static int on_value(char *on, int cap) {
 }
 
 /* The unit has to restart now. The value goes to a file that outlives the restart, to be compared after it. */
-static void mark_written(const char *raw, int stored) {
+static void mark_written(const char *raw, int stored, const char *done) {
     char path[240], text[160];
     marker_path(path, sizeof path);
-    nl_write_file(path, stored == NL_STORE_DONE ? "1\n" : "unsure\n");
+    nl_write_file(path, stored == NL_STORE_DONE ? done : "unsure\n");
     record_path(path, sizeof path);
     snprintf(text, sizeof text, "%s=%s\n", coding_param(), raw);
     if (store_private(path, text) != 0) nl_log("setup: the coding record was not saved");
@@ -482,7 +496,7 @@ static void write_coding(void) {
     nl_log("setup: writing %s=%s (was %s)", coding_param(), on, g_code_raw);
     int stored = coding_set(on, last);
     if (coding_get(raw, sizeof raw) == 1 && stored != NL_STORE_REFUSED) {
-        mark_written(raw, stored);
+        mark_written(raw, stored, "1\n");
         F.coded = 1;
         F.coding_lost = 0;
         snprintf(g_code_raw, sizeof g_code_raw, "%s", raw);
@@ -672,6 +686,86 @@ static void lte_network(void) {
     }
 }
 
+/* ---- the Wi-Fi client --------------------------------------------------------------------------------------- */
+static void leave_hotspot(void) {
+    nl_wpa_forget(g_network);
+    g_network = -1;
+}
+
+/* Another copy of the program answers now: it knows no hotspot and has not searched yet. */
+static void other_program(void) {
+    g_network = -1;
+    g_search_at = g_next_search = g_next_list = 0;
+}
+
+/* The unit's own network service may run wpa_supplicant on the interface too, also later than we start ours: then
+ * its copy is used and ours ends, as two of them would fight over the radio. -> 1 the unit's one is in use now. */
+static int use_the_units(void) {
+    char dir[100], path[120];
+    snprintf(dir, sizeof dir, "%s%s", K.wpa_stock, F.iface);
+    snprintf(path, sizeof path, "%s/%s", dir, F.iface);
+    if (access(path, F_OK) || !nl_wpa_open(dir, F.iface, K.wifi_sock)) return 0;
+    if (g_wpa_ours && nl_wpa_open(K.wpa_dir, F.iface, K.wifi_sock)) nl_wpa_quit();
+    g_wpa_ours = 0;
+    other_program();
+    if (!nl_wpa_open(dir, F.iface, K.wifi_sock)) return 0;
+    nl_log("setup: using the unit's own wpa_supplicant");
+    return 1;
+}
+
+/* wpa_supplicant on the client interface: the unit's own when it runs one, else ours. -> 1 it answers. */
+static int wpa_ready(void) {
+    char conf[200], text[200];
+    int alive = nl_wpa_alive();
+    if (alive && !g_wpa_ours) return 1;
+    if (use_the_units()) return 1;
+    if (alive && (nl_wpa_alive() || nl_wpa_open(K.wpa_dir, F.iface, K.wifi_sock))) return 1;
+    other_program();
+    /* ours, also one that outlived a restart of this daemon: it is asked to join again */
+    g_wpa_ours = nl_wpa_open(K.wpa_dir, F.iface, K.wifi_sock);
+    if (g_wpa_ours) nl_wpa_forget_all();
+    if (g_wpa_ours || nl_pid_alive(g_wpa_pid)) return g_wpa_ours;
+    nl_state_path(conf, sizeof conf, "wpa.conf");
+    snprintf(text, sizeof text, "%s/%s", K.wpa_dir, F.iface);
+    unlink(text);                                        /* left by one that was killed */
+    snprintf(text, sizeof text, "ctrl_interface=%s\n", K.wpa_dir);
+    if (nl_write_private(conf, text)) { status("Cannot write wpa.conf"); return 0; }
+    const char *argv[8] = {K.wpa_supplicant, "-i", F.iface, "-c", conf, 0, 0, 0};
+    if (K.wifi_driver[0]) { argv[5] = "-D"; argv[6] = K.wifi_driver; }
+    g_wpa_pid = spawn_on(K.wifi_sock, argv);
+    if (g_wpa_pid < 0) status("Cannot start wpa_supplicant");
+    else nl_log("setup: wpa_supplicant started on %s", F.iface);
+    return 0;
+}
+
+/* The networks for "Choose the hotspot", in the state file wifi-scan. Not while the internet is in use: a search
+ * takes the radio off the hotspot's channel for moments. */
+static void search_networks(long now) {
+    char path[200], text[400];
+    nl_state_path(path, sizeof path, "wifi-scan");
+    if (F.iface_ip[0] && access(path, F_OK) == 0) return;
+    if (g_network < 0 && now >= g_next_search) {     /* while it joins it searches by itself */
+        int busy = nl_wpa_searching() && now - g_search_at < SEARCH_MOST_MS;
+        if (!busy) { nl_wpa_scan(); g_search_at = now; }
+        g_next_search = now + SEARCH_MS;
+    }
+    if (now < g_next_list) return;
+    g_next_list = now + LIST_EVERY_MS;
+    int seen = nl_wpa_networks(text, sizeof text);
+    int none = seen == 0 && g_search_at && now - g_search_at > LIST_EVERY_MS && !nl_wpa_searching();
+    if (seen > 0 || none) nl_write_file(path, text);     /* no file: the screen says "Looking for networks..." */
+}
+
+static void probe_wifi(void) {
+    F.joined = F.join_unsure = 0;
+    if (!F.iface[0] || !wpa_ready()) return;
+    long now = nl_now_ms();
+    search_networks(now);
+    if (g_network < 0) return;
+    F.join_unsure = !nl_wpa_joined();
+    F.joined = !F.join_unsure || F.iface_ip[0] || now - g_joined_at > JOIN_UNSURE_MS;
+}
+
 static void probe(int online, const char *local_ip, int checks) {
     char path[200], sockdir[64];
     const char *ifc[] = {tool("ifconfig"), "-a", 0};
@@ -679,6 +773,7 @@ static void probe(int online, const char *local_ip, int checks) {
     char mark[16] = "";
     F.coding_written = nl_read_file(path, mark, sizeof mark) > 0;
     F.coding_unsure = !strncmp(mark, "unsure", 6);
+    F.coding_undone = !strncmp(mark, "undone", 6);
     before_path(path, sizeof path);
     F.coding_backup = access(path, F_OK) == 0;
     F.hotspot_known = g_ssid[0] && g_psk[0];
@@ -703,7 +798,7 @@ static void probe(int online, const char *local_ip, int checks) {
         if (g_serial && F.usb_stack && !F.online) esp_note();
     }
     if (g_path == NL_PATH_WIFI) {
-        F.joined = nl_pid_alive(g_wpa_pid);
+        probe_wifi();
         if (F.iface[0] && !F.coding_written) coding_held();
     }
     if (!F.iface[0] || (g_path == NL_PATH_LTE_USB && !F.usb_stack)) F.firewall_open = 0;
@@ -1334,23 +1429,16 @@ static void tell_esp(void) {
 }
 
 static void join_hotspot(void) {
-    char conf[512], path[200];
-    if (nl_pid_alive(g_wpa_pid)) return;
     if (!F.iface[0]) {
         nl_log("setup: none of the Wi-Fi client interfaces %s is up", K.wifi_iface);
         status("No Wi-Fi client: not coded?");
         return;
     }
-    if (nl_wpa_conf(g_ssid, g_psk, conf, sizeof conf) < 0) { status("Hotspot name or password invalid"); return; }
-    nl_state_path(path, sizeof path, "wpa.conf");
-    int ok = nl_write_private(path, conf) == 0;
-    memset(conf, 0, sizeof conf);
-    if (!ok) { status("Cannot write wpa.conf"); return; }
-    const char *argv[8] = {K.wpa_supplicant, "-i", F.iface, "-c", path, 0, 0, 0};
-    if (K.wifi_driver[0]) { argv[5] = "-D"; argv[6] = K.wifi_driver; }
-    g_wpa_pid = spawn_on(K.wifi_sock, argv);
-    if (g_wpa_pid < 0) status("Cannot start wpa_supplicant");
-    else status("wpa_supplicant on %s", F.iface);
+    if (g_network >= 0 || !nl_wpa_alive()) return;       /* it keeps trying itself; not there yet: probe_wifi */
+    g_network = nl_wpa_join(g_ssid, g_psk);
+    g_joined_at = nl_now_ms();
+    if (g_network < 0) status("Wi-Fi refused the hotspot");
+    else status("Joining %s", g_ssid);
 }
 
 /* undo the runtime changes of the current path */
@@ -1423,9 +1511,15 @@ static void reset(void) {
         return;
     }
     if (g_path == NL_PATH_LTE_USB) { reset_lte(); return; }
+    leave_hotspot();
+    if (g_wpa_ours) nl_wpa_quit();
+    g_wpa_ours = 0;
+    nl_wpa_close();
     nl_pid_stop(g_wpa_pid);
     g_wpa_pid = 0;
     nl_state_path(path, sizeof path, "wpa.conf");
+    unlink(path);
+    nl_state_path(path, sizeof path, "wifi-scan");
     unlink(path);
     nl_run(ps, 0, 0, pidin, sizeof pidin, 3000);
     for (int i = 0; i < 3; i++) {
@@ -1462,7 +1556,7 @@ static void restore_coding(void) {
     int stored = coding_set(before, before_id);
     int v = coding_get(raw, sizeof raw);
     if (v >= 0 && !strcmp(raw, before) && stored != NL_STORE_REFUSED) {
-        mark_written(raw, stored);
+        mark_written(raw, stored, "undone\n");
         nl_log("setup: %s = %s", coding_param(), raw);
         status(stored == NL_STORE_DONE ? "Coding restored: restart the unit" : "Restored? Restart, look again");
     } else {
@@ -1486,6 +1580,12 @@ static void choose(int path) {
     nl_log("setup: path %s", nl_path_key(path));
 }
 
+static void retry_now(void) {
+    memset(g_next, 0, sizeof g_next);
+    g_status[0] = 0;
+    F.usb_hold = 0;
+}
+
 static void handle_request(void) {
     char path[200], text[256];
     nl_state_path(path, sizeof path, "setup-request");
@@ -1497,15 +1597,14 @@ static void handle_request(void) {
     if (!strncmp(text, "path ", 5)) {
         int wanted = nl_path_parse(text + 5);
         if (wanted == NL_PATH_USB_SETUP && !K.usb_phone_test) status("The iPhone USB test is switched off");
+        else if (wanted == g_path && wanted != NL_PATH_NONE) retry_now();     /* opened again from the menu */
         else choose(wanted);
     } else if (!strcmp(text, "confirm")) {
         g_confirmed = 1;
         g_not_ready = 0;
         g_next[NL_ACT_WRITE_CODING] = 0;
     } else if (!strcmp(text, "retry")) {               /* Try again: the current step's action now */
-        memset(g_next, 0, sizeof g_next);
-        g_status[0] = 0;
-        F.usb_hold = 0;
+        retry_now();
     } else if (!strcmp(text, "reset")) {
         choose(NL_PATH_NONE);
     } else if (!strcmp(text, "restore-coding")) {
@@ -1514,21 +1613,20 @@ static void handle_request(void) {
         choose_coding(wifi);
         restore_coding();
     } else if (!strcmp(text, "hotspot") && arg) {
-        char *pass = strchr(arg, '\n'), conf[512];
+        char *pass = strchr(arg, '\n');
         if (pass) *pass++ = 0;
         if (pass) nl_trim(pass);
-        if (!pass || nl_wpa_conf(arg, pass, conf, sizeof conf) < 0) {
+        if (!pass || !nl_hotspot_ok(arg, pass)) {
             status("Hotspot: name 1-32, password 8-63");
         } else {
             snprintf(g_ssid, sizeof g_ssid, "%s", arg);
             snprintf(g_psk, sizeof g_psk, "%s", pass);
             F.esp_told = 0;
             g_hotspot_new = 1;
-            if (nl_pid_alive(g_wpa_pid)) { nl_pid_stop(g_wpa_pid); g_wpa_pid = 0; }    /* rejoin with the new one */
+            leave_hotspot();                         /* rejoin with the new one */
             save_conf();
             status("Hotspot saved: %s", g_ssid);
         }
-        memset(conf, 0, sizeof conf);
     } else {
         nl_log("setup: unknown request");
     }

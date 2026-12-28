@@ -5,7 +5,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 mkdir -p build
 HOSTCC=(cc -std=c11 -D_DEFAULT_SOURCE -D_DARWIN_C_SOURCE -Wall -Wextra -Werror -I vendor/nbte/c -I src)
-daemon=(src/netlink.c src/nl_core.c src/nl_sys.c src/nl_setup.c src/nl_setup_run.c src/nl_slip.c
+daemon=(src/netlink.c src/nl_core.c src/nl_sys.c src/nl_setup.c src/nl_setup_run.c src/nl_wpa.c src/nl_slip.c
         src/nl_usb.c src/nl_ipheth.c src/nl_frames.c)
 "${HOSTCC[@]}" "${daemon[@]}" -o build/netlink-host
 "${HOSTCC[@]}" tests/core_host.c src/nl_core.c -o build/core_host

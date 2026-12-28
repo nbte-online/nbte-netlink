@@ -33,6 +33,7 @@ typedef struct {
     int coded;                  /* the path's coding value (PAN_PROFILE or WLAN_CLIENT): 1 on, 0 off, -1 not read */
     int coding_error;           /* the coding shell did not answer or wrote nothing readable */
     int coding_written;         /* the coding was written in this boot: the head unit has to restart */
+    int coding_undone;          /* the last write put the old value back */
     int coding_unsure;          /* written, but the unit did not say that it stored the change */
     int coding_wait;            /* confirmed, but the unit is still starting and would drop a change */
     int coding_lost;            /* the change of an earlier boot was gone after the restart */
@@ -42,7 +43,8 @@ typedef struct {
     int usb_present;
     int usb_found;              /* esp-usb: a USB network device is on the bus */
     int usb_stack;              /* esp-usb: a network stack serves it */
-    int joined;                 /* wifi: wpa_supplicant runs for the hotspot */
+    int joined;                 /* wifi: connected to the hotspot, or long enough without a yes to try an address */
+    int join_unsure;            /* wifi: the hotspot has not let us in */
     char iface[16];             /* the path's uplink interface, "" not there */
     char iface_ip[16];          /* its IPv4 address, "" none yet */
     int esp_told;               /* esp-usb: the ESP32 has the hotspot name and password */
@@ -61,7 +63,7 @@ enum {
     NL_ACT_WRITE_CODING,        /* backup, setc <on>, store, was it stored, read back; only after Confirm */
     NL_ACT_USB_STACK,           /* start io-pkt with devnp-ecm.so for the device, prefix /nbte */
     NL_ACT_TELL_ESP,            /* send the hotspot name and password to the ESP32 */
-    NL_ACT_JOIN,                /* start wpa_supplicant for the hotspot */
+    NL_ACT_JOIN,                /* give the hotspot to wpa_supplicant */
     NL_ACT_DHCP,                /* start dhcp.client on the interface */
     NL_ACT_FIREWALL,            /* add "pass quick on <iface>" to the path's pf anchor (runtime) */
     NL_ACT_CHECK                /* ask for an internet check now */
@@ -165,8 +167,9 @@ int nl_form_encode(const char *in, char *out, int cap);
  * A letter event carries one letter, "del" for the delete key; the result carries the whole text. */
 int nl_speller_text(const unsigned char *p, unsigned n, char *out, int cap);
 
-/* The networks of an ESP32 `scan` reply ("ok scan 3: My iPhone (-48) | Home (-80) | My iPhone (-90)", strongest
- * first) for the "Choose the hotspot" list (T39): names without the signal, no repeats, at most `max`. -> count. */
+/* The networks of an ESP32 `scan` reply, or of nl_wpa_networks() ("ok scan 3: My iPhone (-48) | Home (-80) |
+ * My iPhone (-90)", strongest first) for the "Choose the hotspot" list (T39): names without the signal, no
+ * repeats, at most `max`. -> count. */
 #define NL_SCAN_MAX 6
 #define NL_SSID_BYTES 33
 int nl_scan_names(const char *reply, char names[][NL_SSID_BYTES], int max);
@@ -197,7 +200,7 @@ int nl_esp_reply_check(char *text);
 /* Which <state> file keeps a reply: "esp-status" (status), "esp-scan" (scan), "esp-reply" (the rest). */
 const char *nl_esp_reply_file(const char *text);
 
-/* The wpa_supplicant config for a WPA2 hotspot. -> length, -1 when it does not fit or a value has a '"' / newline. */
-int nl_wpa_conf(const char *ssid, const char *psk, char *out, int cap);
+/* A hotspot name (1-32 bytes) and WPA2 password (8-63) that can be used. */
+int nl_hotspot_ok(const char *ssid, const char *psk);
 
 #endif

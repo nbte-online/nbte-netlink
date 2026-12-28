@@ -49,7 +49,11 @@ after you press it: it waits until the unit is ready to store (`FullyOperable`),
 not, it puts the old value back. Then restart the head unit. If the change is gone after the restart, NetLink says so and
 E-Sys remains. **Undo the coding change** writes the old value back. Not proven on a car yet.
 
-Then type the hotspot's name and password; NetLink starts `wpa_supplicant -D wext`, opens the firewall for the interface and asks for an address.
+Then press **Choose the hotspot**: a list of the networks in the air, strongest first. Pick yours and type only its
+password (**Type the name** is for a hidden one). On the iPhone turn on Personal Hotspot and **Maximize Compatibility**.
+NetLink starts the unit's `wpa_supplicant -D wext`, opens the firewall for the interface and asks for an address. In
+0.5.5-0.5.7 the menu button of this path did nothing; use 0.5.8 or later.
+
 Bluetooth failed on the car. A selection of Bluetooth or Wi-Fi saved by an old version is ignored.
 
 For ESP32, press **Choose the hotspot**, select a network or **Type the name**, then enter the password.

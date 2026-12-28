@@ -1,0 +1,43 @@
+{
+  "version": "0.5.8",
+  "sha256": "9356fa4b2e6e3eba642fa3d11a4ab576307727d76270c99b88f522b4b89f9f02",
+  "walked": "2026-12-29",
+  "pressed": [
+    "Check now",
+    "Network",
+    "Location and weather",
+    "About",
+    "Setup",
+    "LTE USB modem",
+    "ESP32 via USB",
+    "iPhone Wi-Fi hotspot",
+    "Try again",
+    "All steps",
+    "Change the coding",
+    "Undo the coding change",
+    "Choose the hotspot",
+    "button 922, its text comes from the app",
+    "button 923, its text comes from the app",
+    "button 924, its text comes from the app",
+    "button 925, its text comes from the app",
+    "button 926, its text comes from the app",
+    "Type the name",
+    "input 879, its text comes from the app",
+    "button 921, its text comes from the app",
+    "input 909, its text comes from the app",
+    "Start over"
+  ],
+  "skipped": {
+    "iPhone via USB (test)": "hidden: the iPhone USB test is switched off since it restarted the unit's screen"
+  },
+  "stand_ins": [
+    "the coding shell (tools/emu-coding.sh): the unit's own one hangs in the emulator",
+    "the Wi-Fi radio (tools/emu_radio.c): the unit's own wpa_supplicant finds invented networks, joining always fails",
+    "a restart of the unit: the daemon starts again with empty RAM"
+  ],
+  "only_car": [
+    "the unit keeps the changed coding over its restart and brings up wcl0",
+    "the unit's own Wi-Fi driver reports a finished search and joins the hotspot",
+    "internet through the hotspot, beside CarPlay"
+  ]
+}

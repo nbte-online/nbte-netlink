@@ -30,6 +30,7 @@ static void set_fact(NlFacts *f, const char *k, const char *v) {
     if (!strcmp(k, "pan")) f->coded = n;
     else if (!strcmp(k, "coding_error")) f->coding_error = n;
     else if (!strcmp(k, "unsure")) f->coding_unsure = n;
+    else if (!strcmp(k, "undone")) f->coding_undone = n;
     else if (!strcmp(k, "wait")) f->coding_wait = n;
     else if (!strcmp(k, "lost")) f->coding_lost = n;
     else if (!strcmp(k, "written")) f->coding_written = n;
@@ -40,6 +41,7 @@ static void set_fact(NlFacts *f, const char *k, const char *v) {
     else if (!strcmp(k, "usb")) f->usb_found = n;
     else if (!strcmp(k, "stack")) f->usb_stack = n;
     else if (!strcmp(k, "joined")) f->joined = n;
+    else if (!strcmp(k, "unsure")) f->join_unsure = n;
     else if (!strcmp(k, "iface")) snprintf(f->iface, sizeof f->iface, "%s", v);
     else if (!strcmp(k, "ip")) snprintf(f->iface_ip, sizeof f->iface_ip, "%s", v);
     else if (!strcmp(k, "told")) f->esp_told = n;
@@ -225,10 +227,8 @@ int main(int argc, char **argv) {
         printf("%s\n", nl_coding_on_from_off(argv[2], out, sizeof out) ? out : "none");
         return 0;
     }
-    if (!strcmp(c, "wpa") && argc == 4) {
-        char out[512];
-        if (nl_wpa_conf(argv[2], argv[3], out, sizeof out) < 0) printf("-1\n");
-        else printf("%s", out);
+    if (!strcmp(c, "hotspot-ok") && argc == 4) {
+        printf("%d\n", nl_hotspot_ok(argv[2], argv[3]));
         return 0;
     }
     return 64;

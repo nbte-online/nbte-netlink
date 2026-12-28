@@ -33,6 +33,7 @@
 #include "bmw_pluginapp.hpp"
 #include "nbte_apps.hpp"
 #include "nbte_dev.hpp"
+#include "nbte_text.hpp"
 extern "C" {
 #include "nl_setup.h"
 }
@@ -235,24 +236,23 @@ void showSetup(bmw::PluginApp* app) {
     setVisible(app, kStartOverButton, shown != NL_PATH_NONE);
 }
 
-// the hotspot list: the ESP32's last scan reply (esp-scan, written by the pump), one button per network
+// the hotspot list, one button per network: seen by the ESP32 (esp-scan, written by the pump) or by the unit's own
+// Wi-Fi client (wifi-scan, written by the daemon)
 char g_networks[NL_SCAN_MAX][NL_SSID_BYTES];
 int g_networkCount = -1;                         // -1: not shown yet
 char g_scanShown[400];
 void showNetworks(bmw::PluginApp* app) {
     char path[128], text[400];
-    statePath(path, sizeof path, "esp-scan");
+    statePath(path, sizeof path, pathOfTitle(g_setupShown) == NL_PATH_WIFI ? "wifi-scan" : "esp-scan");
     if (readText(path, text, sizeof text) <= 0) text[0] = 0;
     if (g_networkCount >= 0 && !strcmp(text, g_scanShown)) return;
     snprintf(g_scanShown, sizeof g_scanShown, "%s", text);
     g_networkCount = nl_scan_names(text, g_networks, NL_SCAN_MAX);
     for (int i = 0; i < NL_SCAN_MAX; i++) {
-        if (i < g_networkCount) app->updateModel(kPickModel0 + i, g_networks[i]);
+        if (i < g_networkCount) nbte::updateText(app, kPickModel0 + i, g_networks[i]);
         setVisible(app, kPickButton0 + i, i < g_networkCount);
     }
-    bool esp = pathOfTitle(g_setupShown) == NL_PATH_ESP_USB;  // only the ESP32 scans; Wi-Fi: type the name
     app->updateModel(kPickNoteModel, g_networkCount > 0 ? "Turn on the iPhone hotspot, pick it:"
-                                     : !esp ? "Type the hotspot name below"
                                      : text[0] ? "No networks seen - hotspot on?" : "Looking for networks...");
 }
 
@@ -378,7 +378,8 @@ bool onPath(void* self, unsigned action) {
         char text[32];
         snprintf(text, sizeof text, "path %s\n", kPaths[i].key);
         g_chosenPath = nl_path_parse(kPaths[i].key);
-        if (g_live) {                                           // before 850 opens, not a second later
+        bool again = pathOfTitle(g_setupShown) == g_chosenPath; // its screen is right already, and so is its focus
+        if (g_live && !again) {                                 // before 850 opens, not a second later
             showStepButtons(g_live, "", false);
             setVisible(g_live, kStepsButton, true);
             setVisible(g_live, kStartOverButton, true);
@@ -389,9 +390,11 @@ bool onPath(void* self, unsigned action) {
     }
     return true;
 }
-bool onPathEspUsb(void* self, const bmw::Parcel&) { return onPath(self, kPaths[0].action); }
-bool onPathIphone(void* self, const bmw::Parcel&) { return onPath(self, kPaths[2].action); }
-bool onPathLteUsb(void* self, const bmw::Parcel&) { return onPath(self, kPaths[1].action); }
+// one stub for each kPaths entry: the array size below makes a path without a handler a compile error
+template <unsigned N> bool onPathButton(void* self, const bmw::Parcel&) { return onPath(self, kPaths[N].action); }
+bool (*const kPathStubs[])(void*, const bmw::Parcel&) = {&onPathButton<0>, &onPathButton<1>, &onPathButton<2>,
+                                                          &onPathButton<3>};
+static_assert(sizeof kPathStubs / sizeof kPathStubs[0] == sizeof kPaths / sizeof kPaths[0], "a path has no handler");
 // hotspot entry: the speller keeps the text itself, only its OK result is read
 char g_hotspotName[100];
 
@@ -462,9 +465,7 @@ bool appOnInit(bmw::PluginApp* self) {
     g_live = self;
     g_polling = false;                           // a hot reload keeps the statics, not the posted poll
     addAction(self, kActCheck, &onCheck);
-    addAction(self, kPaths[0].action, &onPathEspUsb);
-    addAction(self, kPaths[2].action, &onPathIphone);
-    addAction(self, kPaths[1].action, &onPathLteUsb);
+    for (unsigned i = 0; i < sizeof kPaths / sizeof kPaths[0]; i++) addAction(self, kPaths[i].action, kPathStubs[i]);
     addAction(self, kActConfirm, &onConfirm);
     addAction(self, kActNameLetter, &onSpellerKey);
     addAction(self, kActNameSuggest, &onSpellerKey);

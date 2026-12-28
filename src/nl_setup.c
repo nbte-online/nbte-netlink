@@ -58,6 +58,8 @@ static void coding_step(Builder *b, const NlFacts *f, int confirmed, const char 
     if (!step(b, label, done)) return;
     if (f->coding_written && f->coding_unsure) {
         hints(p, "The unit did not confirm it.", "Restart it, then look here again");
+    } else if (f->coding_written && f->coding_undone) {
+        hints(p, "Change undone. Restart the unit:", "hold the volume knob ~30 s");
     } else if (f->coding_written) {
         hints(p, "Coded. Restart the head unit:", "hold the volume knob ~30 s");
     } else if (f->coded < 0) {
@@ -134,6 +136,10 @@ static void plan_wifi(Builder *b, const NlFacts *f, int confirmed) {
     }
     firewall_step(b, f);                 /* before the address: the stock rules block DHCP too */
     address_step(b, f);
+    if (f->join_unsure && f->firewall_open && !f->iface_ip[0]) {
+        hints(b->p, "The hotspot does not let us in:", "wrong password, or it is off");
+        b->p->user = NL_USER_HOTSPOT;
+    }
     internet_step(b, f, "No internet over Wi-Fi:", "is mobile data on?");
 }
 
@@ -452,6 +458,7 @@ int nl_ifconfig_find(const char *text, const char *prefix, const char *skip, cha
                 int i = 0;
                 while (i + 1 < icap && ((in[i] >= '0' && in[i] <= '9') || in[i] == '.')) { ip[i] = in[i]; i++; }
                 ip[i] = 0;
+                if (!strcmp(ip, "0.0.0.0")) ip[0] = 0;       /* dhcp.client still waits for an address */
             }
         }
         line = end ? end + 1 : 0;
@@ -789,13 +796,9 @@ int nl_coding_on_from_off(const char *raw, char *out, int cap) {
     return 0;
 }
 
-int nl_wpa_conf(const char *ssid, const char *psk, char *out, int cap) {
+int nl_hotspot_ok(const char *ssid, const char *psk) {
     size_t sl = strlen(ssid), pl = strlen(psk);
-    if (!sl || sl > 32 || pl < 8 || pl > 63) return -1;
-    if (strpbrk(ssid, "\"\n\r") || strpbrk(psk, "\"\n\r")) return -1;
-    int n = snprintf(out, (size_t)cap,
-                     "network={\n\tssid=\"%s\"\n\tpsk=\"%s\"\n\tkey_mgmt=WPA-PSK\n\tscan_ssid=1\n}\n", ssid, psk);
-    return n < cap ? n : -1;
+    return sl && sl < NL_SSID_BYTES && pl >= 8 && pl <= 63 && !strpbrk(ssid, "\n\r") && !strpbrk(psk, "\n\r");
 }
 
 int nl_speller_text(const unsigned char *p, unsigned n, char *out, int cap) {

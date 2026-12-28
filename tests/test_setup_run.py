@@ -9,6 +9,7 @@ import re
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -69,7 +70,8 @@ case "$*" in
     *192.168.8.100*) cp $F/static $F/ifconfig ;;
 esac
 """,
-    "wpa": "#!/bin/sh\necho \"$@\" > @FAKE@/wpa.log\nexec sleep 60\n",
+    "wpa": "#!/bin/sh\nFAKE=@FAKE@ exec \"%s\" \"%s\" \"$@\"\n" % (
+        sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "fake_wpa.py")),
     "pidin": "#!/bin/sh\necho '     pid Arguments'\ncat @FAKE@/pidin 2>/dev/null\n",
     "dhcp.client": "#!/bin/sh\ngrep -q 'pass quick on [ew]c[ml]0 all' @FAKE@/pf-filter_USB || exit 1\n"
                    "echo \"$@\" >> @FAKE@/dhcp.log\ncp @FAKE@/ifconfig.lease @FAKE@/ifconfig\n",
@@ -555,8 +557,7 @@ esac
 
     def test_wifi_client_coding(self):
         """Coded from the screen after Confirm, stored, kept over the restart; then the hotspot is joined."""
-        with open(self.conf, "a") as f:
-            f.write("wpa_supplicant=%s\n" % os.path.join(self.bin, "wpa"))
+        self.wifi_client()
         self.ask_for_coding()
         self.assertNotIn("setc", self.read(self.f("coding.log")))
         self.request("confirm")
@@ -575,7 +576,101 @@ esac
         self.wait_for("Turn on the iPhone hotspot")
         self.request("hotspot\nMy iPhone\nsecret-pass\n")
         self.wait_for("Done: the internet works", 60)
-        self.assertRegex(self.read(self.f("wpa.log")), "^-i wcl0 -c .*wpa.conf -D wext")
+        log = self.read(self.f("wpa.log"))
+        self.assertRegex(log, "^-i wcl0 -c .*wpa.conf -D wext\\n")
+        self.assertIn("SET_NETWORK 0 ssid %s\n" % b"My iPhone".hex(), log)
+        self.request("reset")
+        self.wait_for("No path chosen")
+        self.assertTrue(self.read(self.f("wpa.log")).endswith("TERMINATE\n"))
+
+    def wifi_client(self, *networks):
+        """The Wi-Fi client's program and the networks in the air: (level, lock, name)."""
+        sockets = tempfile.mkdtemp(prefix="nl", dir="/tmp")          # a socket path has to be short
+        self.addCleanup(shutil.rmtree, sockets, True)
+        with open(self.conf, "a") as f:
+            f.write("wpa_supplicant=%s\nwpa_dir=%s\nwpa_stock=%s/stock.\n" % (
+                os.path.join(self.bin, "wpa"), sockets, sockets))
+        networks = networks or ((-50, "wpa2", "My iPhone"),)
+        self.write(self.f("air"), "".join("%d %s %s\n" % (a, b, c.encode().hex()) for a, b, c in networks))
+        self.write(self.f("right"), "secret-pass\n")
+        return sockets
+
+    def coded(self):
+        """The Wi-Fi client exists: NetLink starts with this path chosen."""
+        self.write(self.f("ifconfig"), IFCONFIG + ECM_UP.replace("ecm0", "wcl0"))
+        self.write(self.f("ifconfig.lease"), IFCONFIG + ECM_ADDR.replace("ecm0", "wcl0"))
+        self.start()
+        self.request("path wifi-client")
+        self.wait_for("Turn on the iPhone hotspot")
+
+    def networks(self, count):
+        path = os.path.join(self.state, "wifi-scan")
+        for _ in range(200):
+            text = self.read(path) if os.path.exists(path) else ""
+            if text.startswith("ok scan %d:" % count):
+                return text
+            time.sleep(0.1)
+        self.fail("no list of %d networks: %r" % (count, text))
+
+    def test_wifi_networks(self):
+        """The list for "Choose the hotspot": strongest first, real letters, no open, hidden or repeated ones.
+
+        196 is how the driver writes -60."""
+        self.wifi_client((-80, "wpa2", "Home"), (-40, "wpa2", "\u0410\u0456\u0444\u043e\u043d"),
+                         (-30, "open", "Cafe"), (196, "wpa2", "Home"), (-20, "wpa2", "\0\0\0"), (-90, "wpa2", ""))
+        self.coded()
+        self.assertEqual(self.networks(2), "ok scan 2: \u0410\u0456\u0444\u043e\u043d (-40) | Home (-60)")
+        self.request("path wifi-client")                             # the path opened again from the menu
+        time.sleep(3)
+        self.assertEqual(self.read(self.f("wpa.log")).count("-i wcl0"), 1)      # nothing starts over
+
+    def test_wifi_wrong_password(self):
+        """Says so instead of waiting for ever; the right password entered later goes through."""
+        self.wifi_client()
+        self.coded()
+        self.request("hotspot\nMy iPhone\nwrong-pass\n")
+        self.wait_for("Wrong password? Enter it again")
+        self.request("hotspot\nMy iPhone\nsecret-pass\n")
+        self.wait_for("Done: the internet works", 60)
+        self.assertIn("REMOVE_NETWORK 0", self.read(self.f("wpa.log")))
+
+    def test_wifi_with_the_units_own_program(self):
+        """The unit's network service starts the program on the interface, later than ours: ours ends, its is used."""
+        sockets = self.wifi_client()
+        self.write(self.f("stock.conf"), "ctrl_interface=%s/stock.wcl0\n" % sockets)
+        os.mkdir(os.path.join(sockets, "stock.wcl0"))
+        self.coded()
+        self.networks(1)
+        stock = subprocess.Popen([os.path.join(self.bin, "wpa"), "-i", "wcl0", "-c", self.f("stock.conf")])
+        self.addCleanup(stock.wait)
+        self.addCleanup(stock.kill)
+        for _ in range(100):
+            if "TERMINATE" in self.read(self.f("wpa.log")):
+                break
+            time.sleep(0.1)
+        self.request("hotspot\nMy iPhone\nsecret-pass\n")
+        self.wait_for("Done: the internet works", 60)
+        self.request("reset")
+        self.wait_for("No path chosen")
+        self.assertIsNone(stock.poll())                              # not ours to stop
+        log = self.read(self.f("wpa.log"))
+        self.assertEqual(log.count("-i wcl0"), 2)
+        self.assertEqual(log.count("TERMINATE"), 1)
+
+    def test_wifi_after_a_restart_of_the_daemon(self):
+        """The program outlives NetLink's daemon: the new daemon takes it over instead of starting a second one."""
+        self.wifi_client()
+        self.coded()
+        self.request("hotspot\nMy iPhone\nsecret-pass\n")
+        self.wait_for("Done: the internet works", 60)
+        self.stop()
+        os.unlink(os.path.join(self.state, "setup.txt"))
+        self.start()
+        self.wait_for("Done: the internet works", 60)
+        self.assertEqual(self.read(self.f("wpa.log")).count("-i wcl0"), 1)
+        self.request("reset")
+        self.wait_for("No path chosen")
+
 
     def test_coding_waits_for_the_unit(self):
         """A unit that is still starting would only keep the change pending: nothing is written until it is ready."""
@@ -617,6 +712,8 @@ esac
         self.request("restore-coding")
         self.wait_for("Coding restored: restart the unit")
         self.assertEqual(self.read(self.f("stored")), "NICHT_AKTIV\n")
+        self.request("path wifi-client")                     # opened again before the restart
+        self.wait_for("Change undone. Restart the unit")
 
     def test_static_fallback(self):
         os.unlink(self.f("ifconfig.lease"))

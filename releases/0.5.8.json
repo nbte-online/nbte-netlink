@@ -1,0 +1,13 @@
+{
+  "name": "NetLink",
+  "version": "0.5.8",
+  "sha256": "9356fa4b2e6e3eba642fa3d11a4ab576307727d76270c99b88f522b4b89f9f02",
+  "bytes": 231304,
+  "files": 7,
+  "released": "2026-12-29",
+  "notes": [
+    "The menu button \"iPhone Wi-Fi hotspot\" works: in 0.5.5-0.5.7 it did nothing. The hotspot is picked from a list of networks, only the password is typed. A wrong password is named. Undoing the coding change says that a restart is needed. Joining a real hotspot is not proven on a car yet."
+  ],
+  "requires": [],
+  "commit": "ea2a207f8dbe77b275c234e3442d6ed8c0377bc5"
+}
