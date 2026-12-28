@@ -425,6 +425,17 @@ static int find_iface(const char *text) {
     return 0;
 }
 
+/* LTE mode: what is on the USB ports, logged when it changes. A stick that never shows up, comes back under another
+ * ID or keeps restarting looks the same on the screen; only this line tells them apart afterwards. */
+static void log_usb_devices(const char *text) {
+    static char last[240];
+    char now[240];
+    nl_usb_list(text, now, sizeof now);
+    if (!strcmp(now, last)) return;
+    snprintf(last, sizeof last, "%s", now);
+    nl_log("setup: USB devices: %s", now);
+}
+
 static int usb_scan(int *bus, int *dev) {
     static char pidin[16384];
     const char *ps[] = {tool("pidin"), "arg", 0};
@@ -438,8 +449,10 @@ static int usb_scan(int *bus, int *dev) {
     nl_run(ps, 0, 0, pidin, sizeof pidin, 3000);
     int nbusy = nl_pidin_usb_busy(pidin, busy, 8);
     if (nl_run(usb, 0, 0, g_out, sizeof g_out, 3000) < 0) return 0;
-    if (g_path == NL_PATH_LTE_USB)
+    if (g_path == NL_PATH_LTE_USB) {
+        log_usb_devices(g_out);
         return nl_usb_find_lte(g_out, busy, nbusy, bus, dev, &F.usb_present);
+    }
     if (nl_usb_find_net(g_out, busy, nbusy, bus, dev)) { g_serial = 0; return 1; }
     g_serial = nl_usb_find_serial(g_out, &g_ser_vid, &g_ser_did);
     return 0;
@@ -566,8 +579,11 @@ static void lte_network(void) {
         g_route_retry = now + 30000;
     }
     if (now >= g_lte_poll) {
+        char was[sizeof g_lte];
+        snprintf(was, sizeof was, "%s", g_lte);
         g_status[0] = 0;
         nl_hilink_status(g_lte, sizeof g_lte);
+        if (strcmp(was, g_lte)) nl_log("setup: %s", g_lte);
         g_lte_poll = now + 10000;
     }
 }
@@ -1143,17 +1159,32 @@ static void phone_probe(int online, const char *local_ip, int checks) {
     }
 }
 
+/* the reason `mount` printed ("mount: Possible reason: No such device"), "" when there is none */
+static const char *mount_reason(char *text) {
+    char *reason = strstr(text, "reason: ");
+    if (!reason) return "";
+    reason += 8;
+    reason[strcspn(reason, "\r\n")] = 0;
+    return reason;
+}
+
 static void attach_lte(void) {
     int bus, dev;
-    char arg[32];
+    char arg[48];
     if (!F.iface[0]) {
         const char *show[] = {tool("ifconfig"), "ecm0", 0};
         if (run_on("", show, 0, g_out, sizeof g_out, 2000) != 0) {
             if (!usb_scan(&bus, &dev)) return;
-            snprintf(arg, sizeof arg, "devnum=%d", dev);
+            /* without busnum the driver looks on bus 0 only, and the head unit has two (xHCI 0, EHCI 1) */
+            snprintf(arg, sizeof arg, "busnum=%d,devnum=%d", bus, dev);
             const char *driver = ecm_driver();
             const char *mount[] = {tool("mount"), "-T", "io-pkt", "-o", arg, driver, 0};
-            if (run_on("", mount, 0, g_out, sizeof g_out, 3000)) { status("Cannot attach CDC-ECM"); return; }
+            if (run_on("", mount, 0, g_out, sizeof g_out, 3000)) {
+                status("Cannot attach CDC-ECM");
+                nl_log("setup: bus %d dev %d: %s", bus, dev, mount_reason(g_out));
+                return;
+            }
+            nl_log("setup: LTE stick attached, bus %d dev %d", bus, dev);
             owned("lte-mount", 1);
         }
     }

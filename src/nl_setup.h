@@ -127,6 +127,9 @@ int nl_usb_find_lte(const char *text, const int *busy, int nbusy, int *bus, int 
 int nl_xml_value(const char *xml, const char *tag, char *out, int cap);
 void nl_lte_line(const char *state, const char *network, char *out, int cap);
 int nl_usb_lte_plugged(const char *text);   /* 1 an LTE stick, 2 a modem not in HiLink mode, 0 neither */
+/* The devices of `usb -v` output for the log: "0:3 3566:2001 class 00, 1:2 ..." (bus:device vendor:product), hubs left
+ * out, "nothing" when there is none. No names or serial numbers: the log is sent to the site. */
+void nl_usb_list(const char *text, char *out, int cap);
 int nl_usb_find_net(const char *text, const int *busy, int nbusy, int *bus, int *dev);
 /* A USB-serial bridge of an ESP32 dev board in `usb -v` output: Silicon Labs CP210x (0x10c4), WCH CH34x (0x1a86),
  * FTDI (0x0403). -> 1 found, *vendor and *product for devc-serusb ("-d vid=0x10c4,did=0xea60"). */

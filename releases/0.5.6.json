@@ -1,0 +1,13 @@
+{
+  "name": "NetLink",
+  "version": "0.5.6",
+  "sha256": "68062f2edfb8604f87f9f8710613cdedbe617d5c9396859fe081a3803a1daecd",
+  "bytes": 215888,
+  "files": 7,
+  "released": "2026-12-28",
+  "notes": [
+    "4G USB modem: found on either of the head unit's two USB controllers (before, only on the first). The log lists the USB devices, whether the modem was attached and its status. Not checked on a car yet."
+  ],
+  "requires": [],
+  "commit": "faf7ecd7dac78148c1881f53f6619c1b48cd878e"
+}

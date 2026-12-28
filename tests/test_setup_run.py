@@ -410,7 +410,10 @@ esac
         for name, mode in [("", 0o700), ("backups", 0o700), ("setup.conf", 0o600), ("backups/pan-before.txt", 0o600)]:
             self.assertEqual(stat.S_IMODE(os.stat(os.path.join(self.data, name)).st_mode), mode)
         self.assertEqual(self.read(os.path.join(self.data, "backups", "pan-before.txt")), OFF)
-        self.assertIn("-T io-pkt -o devnum=3", self.read(self.f("mount.log")))
+        self.assertIn("-T io-pkt -o busnum=0,devnum=3", self.read(self.f("mount.log")))
+        log = self.read(os.path.join(self.state, "netlink.log"))
+        self.assertIn("setup: USB devices: 0:3 3566:2001", log)
+        self.assertIn("setup: LTE: connected, signal 4/5, Orange", log)
         self.assertEqual(self.read(self.f("dhcp.log")).strip(), "-i ecm0 -n")
         self.assertIn("add default 192.168.8.1", self.read(self.f("route.log")))
         self.assertEqual(self.read(FirewalledWeb.anchor), ANCHOR_RULES + "pass quick on ecm0 all\n")
@@ -454,6 +457,16 @@ esac
         self.wait_for("LTE: connected", 60)
         self.assertEqual(self.read(self.f("mount.log")).count("io-pkt"), 2)
         self.assertGreaterEqual(self.read(self.f("route.log")).count("add default 192.168.8.1"), 2)
+
+    def test_lte_stick_on_the_second_bus(self):
+        """The unit has two USB controllers: the driver is told the bus, else it only looks on bus 0."""
+        self.write(os.path.join(self.plugin, "setup.conf"), "path=lte-usb\n")
+        os.makedirs(os.path.join(self.plugin, "backups"))
+        self.write(os.path.join(self.plugin, "backups", "pan-before.txt"), OFF)
+        self.write(self.f("usb"), "USB 0\nUSB 1\nDevice Address : 2\nVendor : 0x3566\nProduct : 0x2001\n")
+        self.start()
+        self.wait_for("LTE: connected", 40)
+        self.assertIn("-o busnum=1,devnum=2", self.read(self.f("mount.log")))
 
     def test_stick_seen_without_lte_path(self):
         """No path chosen, an LTE stick in the port: the Setup screen says what the car sees."""

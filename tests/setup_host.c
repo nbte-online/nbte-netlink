@@ -111,6 +111,12 @@ int main(int argc, char **argv) {
         else printf("none\n");
         return 0;
     }
+    if (!strcmp(c, "usblist") && argc == 3) {
+        char list[240];
+        nl_usb_list(slurp(argv[2]), list, sizeof list);
+        printf("%s\n", list);
+        return 0;
+    }
     if (!strcmp(c, "lteplug") && argc == 3) {
         printf("%d\n", nl_usb_lte_plugged(slurp(argv[2])));
         return 0;

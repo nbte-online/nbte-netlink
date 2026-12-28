@@ -420,6 +420,12 @@ int nl_ifconfig_find(const char *text, const char *prefix, const char *skip, cha
     return found;
 }
 
+/* Runs the body once per line of `text`, with the line (cut to the buffer) in `buf`. */
+#define FOR_EACH_LINE(text, buf)                                                                                  \
+    for (const char *line_ = (text), *end_; line_ && *line_; line_ = end_ ? end_ + 1 : 0)                        \
+        if ((end_ = strchr(line_, '\n')), snprintf(buf, sizeof buf, "%.*s",                                      \
+                                                   (int)(end_ ? end_ - line_ : (long)strlen(line_)), line_) >= 0)
+
 /* "Key   : 0x02 (...)" -> the number after the colon when the line starts with `key`, else -1 */
 static long field(const char *line, const char *key) {
     line += strspn(line, " \t");
@@ -510,6 +516,41 @@ static int find_usb(const char *text, const int *busy, int nbusy, int *bus, int 
         if (new_bus) cur_bus = (int)strtol(buf + 4, 0, 10);
     }
     return 0;
+}
+
+/* one finished device of nl_usb_list */
+static int list_device(char *out, int cap, int used, int bus, int dev, const long id[3]) {
+    if (dev < 0 || id[2] == 9 || used >= cap - 1) return used;
+    char cls[16] = "";                              /* a device that answers no descriptor has no class line */
+    if (id[2] >= 0) snprintf(cls, sizeof cls, " class %02x", (unsigned)(id[2] & 0xff));
+    int n = snprintf(out + used, (size_t)(cap - used), "%s%d:%d %04x:%04x%s", used ? ", " : "", bus, dev,
+                     (unsigned)(id[0] & 0xffff), (unsigned)(id[1] & 0xffff), cls);
+    return used + n < cap ? used + n : cap - 1;
+}
+
+void nl_usb_list(const char *text, char *out, int cap) {
+    static const char *const names[3] = {"Vendor", "Product", "Class"};
+    char buf[160];
+    int bus = 0, dev = -1, used = 0;
+    long id[3] = {0, 0, -1};
+    out[0] = 0;
+    FOR_EACH_LINE(text, buf) {
+        const char *s = buf + strspn(buf, " \t");
+        long address = field(s, "Device Address");
+        int new_bus = !strncmp(s, "USB ", 4);
+        if (address >= 0 || new_bus) {
+            used = list_device(out, cap, used, bus, dev, id);
+            dev = (int)address;
+            id[0] = id[1] = 0;
+            id[2] = -1;
+            if (new_bus) bus = (int)strtol(s + 4, 0, 10);
+            continue;
+        }
+        for (int i = 0; i < 3; i++)                 /* the first class is the device's, the later ones interfaces' */
+            if (field(s, names[i]) >= 0 && (i < 2 || id[2] < 0)) id[i] = field(s, names[i]);
+    }
+    used = list_device(out, cap, used, bus, dev, id);
+    if (!used) snprintf(out, (size_t)cap, "nothing");
 }
 
 int nl_usb_find_net(const char *text, const int *busy, int nbusy, int *bus, int *dev) {
@@ -627,10 +668,6 @@ static long after(const char *s, const char *key) {
 }
 
 /* Each pidin line holds one process: "<pid> <path> <args>". */
-#define FOR_EACH_LINE(text, buf)                                                                                  \
-    for (const char *line_ = (text), *end_; line_ && *line_; line_ = end_ ? end_ + 1 : 0)                        \
-        if ((end_ = strchr(line_, '\n')), snprintf(buf, sizeof buf, "%.*s",                                      \
-                                                   (int)(end_ ? end_ - line_ : (long)strlen(line_)), line_) >= 0)
 
 int nl_pidin_usb_busy(const char *text, int *busy, int max) {
     char buf[512];

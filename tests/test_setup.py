@@ -268,6 +268,13 @@ Device Address             : 5
         self.assertEqual(plugged("USB 0\nDevice Address : 3\nVendor : 0x05ac (Apple)\nProduct : 0x12a8\n"), "0")
         self.assertEqual(plugged("USB 0\nDevice Address : 3\nVendor : 0x303a\nClass : 0x02\nSubclass : 0x06\n"), "0")
 
+    def test_usb_list_for_the_log(self):
+        text = "USB 0 (XHCI)\nDevice Address : 1\nClass : 0x09 (Hub)\nVendor : 0x0424\nUSB 1 (EHCI)\n" \
+               "Device Address : 2\nVendor : 0x3566 (Mobile)\nProduct : 0x2001 (Mobile)\nSerial Number : OMIT-ME\n" \
+               "Class : 0x00\n  Class : 0x02\n"
+        self.assertEqual(setup_host("usblist", self.file(text)).strip(), "1:2 3566:2001 class 00")
+        self.assertEqual(setup_host("usblist", self.file("USB 0\nUSB 1\n")).strip(), "nothing")
+
     def test_usb_serial_bridge(self):
         cp2102 = USB_EMULATOR + "Device Address             : 2\nVendor                     : 0x10c4 (Silicon Labs)\n" \
                                 "Product                    : 0xea60 (CP2102 USB to UART Bridge Controller)\n" \

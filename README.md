@@ -28,6 +28,8 @@ User-Agent `NetLink/0.1`, no personal data in requests.
   `WLAN_CLIENT` is coded, and it was not. The path is back for cars where that interface exists; not checked on a car yet.
 - The ESP32 board over USB is slow on the car, about 20 KB/s. Since 0.5.5 the log says every 5 minutes how many packets
   came damaged over the serial link and the best speed seen, to find out where the speed goes.
+- LTE USB modem, not checked on the car. Up to 0.5.5 NetLink did not name the USB bus, so a stick on the head unit's
+  second USB controller could not be attached. Since 0.5.6 it does, and the log lists the USB devices and the modem status.
 
 ## Setup
 
