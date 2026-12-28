@@ -21,6 +21,6 @@ OUT=${1:-../../packages/NetLink}
 mkdir -p "$OUT"
 python3 res/make_images.py build
 cp build/NetLink build/netlink-qnx build/NetLink_ALL_Images.zip res/NetLink.xml res/NetLink.manifest res/nbtapp.ini "$OUT/"
-sed -n 's/^#define NL_APP_VERSION "\(.*\)"/\1/p' src/netlink_app.cpp > "$OUT/version.txt"
+sed -n 's/^#define NL_APP_VERSION "\(.*\)"/\1/p' src/nl_version.h > "$OUT/version.txt"
 chmod 755 "$OUT/NetLink" "$OUT/netlink-qnx"
 echo "staged in $OUT"

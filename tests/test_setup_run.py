@@ -5,6 +5,7 @@ DNS / HTTP servers of test_netlink for the internet check.
     python3 -m unittest NetLink.tests.test_setup_run        (from apps/)
 """
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -56,8 +57,9 @@ case "$*" in
     *192.168.8.100*) cp $F/static $F/ifconfig ;;
 esac
 """,
+    "wpa": "#!/bin/sh\necho \"$@\" > @FAKE@/wpa.log\nexec sleep 60\n",
     "pidin": "#!/bin/sh\necho '     pid Arguments'\ncat @FAKE@/pidin 2>/dev/null\n",
-    "dhcp.client": "#!/bin/sh\ngrep -q 'pass quick on ecm0 all' @FAKE@/pf-filter_USB || exit 1\n"
+    "dhcp.client": "#!/bin/sh\ngrep -q 'pass quick on [ew]c[ml]0 all' @FAKE@/pf-filter_USB || exit 1\n"
                    "echo \"$@\" >> @FAKE@/dhcp.log\ncp @FAKE@/ifconfig.lease @FAKE@/ifconfig\n",
     "pfctl": r"""#!/bin/sh
 F=@FAKE@
@@ -83,7 +85,7 @@ class FirewalledWeb(FakeWeb):
 
     def do_GET(self):
         with open(FirewalledWeb.anchor) as f:
-            if "pass quick on ecm0" not in f.read():
+            if not re.search("pass quick on (ecm|wcl)0", f.read()):
                 self.close_connection = True
                 self.send_error(503)
                 return
@@ -510,6 +512,25 @@ esac
         os.unlink(os.path.join(self.state, "setup.txt"))
         self.start()
         self.wait_for("Plug in the ESP32")
+
+    def test_wifi_client_after_coding(self):
+        """The stock service calls the client interface wcl0 and has it only when WLAN_CLIENT is coded."""
+        marker = os.path.join(self.state, "wifi-client")
+        with open(self.conf, "a") as f:
+            f.write("wpa_supplicant=%s\n" % os.path.join(self.bin, "wpa"))
+        self.start()
+        self.wait_for("No path chosen")
+        self.assertFalse(os.path.exists(marker))
+        self.stop()
+        self.write(self.f("ifconfig"), IFCONFIG + ECM_UP.replace("ecm0", "wcl0"))
+        self.write(self.f("ifconfig.lease"), IFCONFIG + ECM_ADDR.replace("ecm0", "wcl0"))
+        self.start()
+        self.request("path wifi-client")
+        self.wait_for("hotspot")
+        self.assertTrue(os.path.exists(marker))
+        self.request("hotspot\nMy iPhone\nsecret-pass\n")
+        self.wait_for("Done: the internet works", 60)
+        self.assertRegex(self.read(self.f("wpa.log")), "^-i wcl0 -c .*wpa.conf -D wext")
 
     def test_static_fallback(self):
         os.unlink(self.f("ifconfig.lease"))

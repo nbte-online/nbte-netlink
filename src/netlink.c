@@ -28,10 +28,10 @@
 #include "nl_setup_run.h"
 #include "nl_setup.h"
 #include "nl_usb.h"
+#include "nl_version.h"
 int nl_slip_run(const char *tty, const char *tun);   /* nl_slip.c */
 #include "nbte_bus.hpp"          /* nbus: publish machine-readable status for other modules (apps/sdk) */
 
-#define NL_VERSION "0.2.0"
 #define UA "NetLink/0.1"
 #define MAX_STACKS 6
 #define RESP_CAP 16384
@@ -811,7 +811,7 @@ static int cmd_serve(void) {
     nl_state_path(path, sizeof path, "netlink.pid");
     snprintf(buf, sizeof buf, "%d\n", (int)getpid());
     nl_write_file(path, buf);
-    nl_log("netlink " NL_VERSION " start: refresh %ld s, dns %s, weather %s / %s", C.refresh_s, C.dns, C.wx_host, C.wx2_host);
+    nl_log("netlink " NL_APP_VERSION " start: refresh %ld s, dns %s, weather %s / %s", C.refresh_s, C.dns, C.wx_host, C.wx2_host);
     nl_state_init(&S);
     char refresh[200];
     nl_state_path(refresh, sizeof refresh, "refresh");
@@ -883,6 +883,6 @@ int main(int argc, char **argv) {
         if (!tty || !tun) { printf("usage: netlink-qnx slip --tty DEV --tun DEV [--state DIR]\n"); return 2; }
         return nl_slip_run(tty, tun);
     }
-    printf("netlink " NL_VERSION "\nusage: netlink-qnx serve|once|stop|status [--state DIR] [--conf FILE]\n");
+    printf("netlink " NL_APP_VERSION "\nusage: netlink-qnx serve|once|stop|status [--state DIR] [--conf FILE]\n");
     return 64;
 }

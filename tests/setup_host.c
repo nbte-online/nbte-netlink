@@ -142,6 +142,16 @@ int main(int argc, char **argv) {
         }
         return 0;
     }
+    if (!strcmp(c, "whole") && argc == 3) {          /* whole HEX -> 1 an intact IPv4 packet, 0 a damaged one */
+        unsigned char in[NL_SLIP_MAX];
+        int n = 0;
+        for (const char *h = argv[2]; h[0] && h[1] && n < NL_SLIP_MAX; h += 2) {
+            char b[3] = {h[0], h[1], 0};
+            in[n++] = (unsigned char)strtol(b, 0, 16);
+        }
+        printf("%d\n", nl_packet_whole(in, n));
+        return 0;
+    }
     if (!strcmp(c, "reply") && argc == 3) {          /* reply TEXT -> "ok|bad <file> <text>" */
         char t[512];
         snprintf(t, sizeof t, "%s", argv[2]);

@@ -171,6 +171,9 @@ typedef struct {
 /* Feed one received byte. -> length of a complete frame now in s->buf (kind first), 0 not yet; an overlong frame
  * is dropped whole. The next call starts a new frame. */
 int nl_slip_feed(NlSlip *s, unsigned char b);
+/* An IPv4 packet that crossed the serial line: 1 whole, 0 bytes are missing (header checksum or length wrong). The
+ * line has no flow control, so the USB bridge drops bytes when the unit does not take them in time. */
+int nl_packet_whole(const unsigned char *p, int n);
 
 /* An 'R' reply of the ESP32 ends in " *XX", the XOR of the text before it. Cuts it off in place.
  * -> 1 intact, 0 damaged or without the checksum. */

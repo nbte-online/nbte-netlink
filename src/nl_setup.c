@@ -2,7 +2,7 @@
 #include "qnxmini.h"
 #include "nl_setup.h"
 
-static const char *const kKeys[NL_PATH_COUNT] = {"none", "bt-phone", "wifi", "esp-usb", "esp-bt", "lte-usb",
+static const char *const kKeys[NL_PATH_COUNT] = {"none", "bt-phone", "wifi-client", "esp-usb", "esp-bt", "lte-usb",
                                                 "usb-setup"};
 static const char *const kTitles[NL_PATH_COUNT] = {"No setup", "iPhone via Bluetooth", "iPhone Wi-Fi hotspot",
                                                    "ESP32 via USB", "ESP32 via Bluetooth", "LTE USB modem",
@@ -13,8 +13,7 @@ const char *nl_path_title(int path) { return path > 0 && path < NL_PATH_COUNT ? 
 
 int nl_path_parse(const char *key) {
     for (int i = 1; key && i < NL_PATH_COUNT; i++)
-        if ((i == NL_PATH_ESP_USB || i == NL_PATH_LTE_USB || i == NL_PATH_USB_SETUP) && !strcmp(key, kKeys[i]))
-            return i;
+        if (i != NL_PATH_BT_PHONE && i != NL_PATH_ESP_BT && !strcmp(key, kKeys[i])) return i;
     return NL_PATH_NONE;
 }
 
@@ -126,8 +125,8 @@ static void plan_wifi(Builder *b, const NlFacts *f) {
         hints(b->p, "Joining the iPhone hotspot...", "Wrong password? Enter it again");
         b->p->user = NL_USER_HOTSPOT;
     }
+    firewall_step(b, f);                 /* before the address: the stock rules block DHCP too */
     address_step(b, f);
-    firewall_step(b, f);
     internet_step(b, f, "No internet over Wi-Fi:", "is mobile data on?");
 }
 
@@ -590,6 +589,15 @@ int nl_slip_feed(NlSlip *s, unsigned char b) {
     if (s->len < (int)sizeof s->buf) s->buf[s->len++] = b;
     else s->over = 1;
     return 0;
+}
+
+int nl_packet_whole(const unsigned char *p, int n) {
+    int head = n >= 20 ? (p[0] & 15) * 4 : 0;
+    if (head < 20 || head > n || p[0] >> 4 != 4 || (p[2] << 8 | p[3]) != n) return 0;
+    unsigned sum = 0;
+    for (int i = 0; i < head; i += 2) sum += (unsigned)(p[i] << 8 | p[i + 1]);
+    while (sum >> 16) sum = (sum & 0xFFFF) + (sum >> 16);
+    return sum == 0xFFFF;
 }
 
 int nl_esp_reply_check(char *text) {

@@ -103,7 +103,7 @@ class PlanTests(unittest.TestCase):
         tree = ET.parse(os.path.join(APP, "res", "NetLink.xml"))
         rows = tree.findall(".//hmiState[@id='840']/components/button")
         self.assertEqual([row.get("text") for row in rows],
-                         ["ESP32 via USB", "LTE USB modem", "iPhone via USB (test)"])
+                         ["ESP32 via USB", "LTE USB modem", "iPhone Wi-Fi hotspot", "iPhone via USB (test)"])
         for key in ("wifi", "esp-bt", "bt-phone"):
             self.assertEqual(plan(key), plan("none"))
 
@@ -286,6 +286,15 @@ Device Address             : 5
         self.assertEqual(dec, "P 45c0dbdd00")
         enc, dec = setup_host("slip", "C", "").split("\n")[:2]
         self.assertEqual((enc, dec), ("c043c0", "C "))
+
+    def test_packet_with_lost_bytes(self):
+        packet = bytes.fromhex("4500001c000100004011fd0eac140a03c0a80702") + b"payload!"
+        self.assertEqual(setup_host("whole", packet.hex()).strip(), "1")
+        for at in range(len(packet)):                                  # one byte lost anywhere
+            self.assertEqual(setup_host("whole", (packet[:at] + packet[at + 1:]).hex()).strip(), "0", at)
+        self.assertEqual(setup_host("whole", (packet + packet).hex()).strip(), "0")    # two frames run together
+        self.assertEqual(setup_host("whole", ("55" + packet.hex()[2:])).strip(), "0")
+        self.assertEqual(setup_host("whole", "").strip(), "0")
 
     def test_esp_reply(self):
         def signed(t):

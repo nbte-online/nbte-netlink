@@ -14,8 +14,8 @@
 //   hmiState 820  network: local IP, public IP, DNS, car Wi-Fi name and password
 //   hmiState 830  location, coordinates, weather, wind
 //   hmiState 810  about text (static labels), version (raDataModel 80)
-//   hmiState 840  Setup (hmiAction 56): the three USB paths; each button is a combinedAction whose raAction
-//                 (707 / 710 / 761) writes "path <key>" to /dev/shmem/netlink/setup-request and opens 850
+//   hmiState 840  Setup (hmiAction 56): the paths; each button is a combinedAction whose raAction
+//                 (707 / 710 / 761 / 764) writes "path <key>" to /dev/shmem/netlink/setup-request and opens 850
 //   hmiState 920  Choose the hotspot (button 865 on 850, hmiAction 937): the ESP32's scan as buttons 921..926
 //                 (raAction 931..936, labels 941..946, note 947); a pick opens 900 (focusEvent 65); Type the name
 //                 (hmiAction 718) opens the speller
@@ -36,8 +36,7 @@
 extern "C" {
 #include "nl_setup.h"
 }
-
-#define NL_APP_VERSION "0.5.4"
+#include "nl_version.h"
 
 namespace {
 
@@ -52,7 +51,8 @@ const unsigned kStepsButton = 862, kStartOverButton = 863;   // only while a pat
 const unsigned kSetupModel0 = 720, kSetupModelLines = 10, kHeadingModel = 750;
 const unsigned kHeadingLine = 10, kButtonLine = 11, kUndoLine = 12, kSetupLineCount = 13;
 struct PathButton { unsigned action; const char* key; };
-const PathButton kPaths[] = {{707, "esp-usb"}, {710, "lte-usb"}, {761, "usb-setup"}};
+const PathButton kPaths[] = {{707, "esp-usb"}, {710, "lte-usb"}, {761, "usb-setup"},
+                              {764, "wifi-client"}};
 const unsigned kLineModel0 = 81, kLineCount = 11, kVersionModel = 80;
 const char* const kStateDir = "/dev/shmem/netlink";
 const char* const kLogPath = "/dev/shmem/netlink-app.log";
@@ -64,6 +64,7 @@ const unsigned kActNameLetter = 716, kActNameDone = 717, kActNameSuggest = 719;
 // "Choose the hotspot" (hmiState 920, T39): the networks the ESP32 sees as buttons 921.. (labels raDataModel 941..,
 // raAction 931..); picking one opens the password; "Type the name" (718) keeps the speller for anything else
 const unsigned kIphoneButton = 846;               // on 840: "iPhone via USB (test)", hidden unless usb_phone_test=1
+const unsigned kWifiButton = 847;                 // on 840: "iPhone Wi-Fi hotspot", hidden without a client interface
 const unsigned kPickState = 920, kPickButton0 = 921, kPickAction0 = 931, kPickModel0 = 941, kPickNoteModel = 947;
 const unsigned kActPassLetter = 740, kActPassDone = 741, kActPassSuggest = 742;
 const unsigned kPollMs = 1000;
@@ -441,6 +442,8 @@ bool onScreenFocus(void*, const bmw::Parcel&) {
         char path[128];                                        // the daemon leaves it when netlink.conf allows the test
         statePath(path, sizeof path, "usb-test");
         setVisible(g_live, kIphoneButton, access(path, F_OK) == 0);
+        statePath(path, sizeof path, "wifi-client");           // there once WLAN_CLIENT is coded
+        setVisible(g_live, kWifiButton, access(path, F_OK) == 0);
         g_shown[0] = g_setupShown[0] = 0;
         showStatus(g_live);
         showSetup(g_live);

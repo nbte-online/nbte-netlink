@@ -79,7 +79,8 @@ void nl_setup_conf_defaults(void) {
     snprintf(K.pan_param, sizeof K.pan_param, "PAN_PROFILE");
     K.coding_timeout_ms = 20000;
     snprintf(K.bt_iface, sizeof K.bt_iface, "pan");
-    snprintf(K.wifi_iface, sizeof K.wifi_iface, "sta,mlan,wlan");
+    snprintf(K.wifi_iface, sizeof K.wifi_iface, "wcl,sta,mlan,wlan");   /* wcl0: coded WLAN_CLIENT */
+    snprintf(K.wifi_driver, sizeof K.wifi_driver, "wext");                 /* as the stock service starts it */
     snprintf(K.wpa_supplicant, sizeof K.wpa_supplicant, "/opt/conn/bin/wpa_supplicant");
     snprintf(K.pf_anchor_bt, sizeof K.pf_anchor_bt, "filter_BT1");
     snprintf(K.pf_anchor_wifi, sizeof K.pf_anchor_wifi, "filter_USB");
@@ -1217,7 +1218,7 @@ static void join_hotspot(void) {
     if (nl_pid_alive(g_wpa_pid)) return;
     if (!F.iface[0]) {
         nl_log("setup: none of the Wi-Fi client interfaces %s is up", K.wifi_iface);
-        status("No Wi-Fi client found");
+        status("No Wi-Fi client: not coded?");
         return;
     }
     if (nl_wpa_conf(g_ssid, g_psk, conf, sizeof conf) < 0) { status("Hotspot name or password invalid"); return; }
@@ -1429,6 +1430,32 @@ static long retry_ms(int action) {
     }
 }
 
+/* The HMI offers "iPhone Wi-Fi hotspot" only with this file: the stock Wi-Fi service makes a client interface only
+   when WLAN_CLIENT is coded, and may do so long after our start. */
+static void look_for_wifi_client(void) {
+    static long next;
+    static int seen = -1;
+    long now = nl_now_ms();
+    if (now < next) return;
+    next = now + 10000;
+    char path[200], text[400], name[64], ip[32];
+    const char *ifc[] = {tool("ifconfig"), "-a", 0};
+    if (run_on(K.wifi_sock, ifc, 0, g_out, sizeof g_out, 3000)) return;
+    int found = 0;
+    snprintf(text, sizeof text, "%s", K.wifi_iface);
+    for (char *p = text; p && *p && !found;) {
+        char *comma = strchr(p, ',');
+        if (comma) *comma++ = 0;
+        found = nl_ifconfig_find(g_out, p, 0, name, sizeof name, ip, sizeof ip);
+        p = comma;
+    }
+    if (found == seen) return;
+    seen = found;
+    nl_state_path(path, sizeof path, "wifi-client");
+    if (found) { nl_write_file(path, "1\n"); nl_log("setup: Wi-Fi client interface %s", name); }
+    else unlink(path);
+}
+
 /* One USB port: when the chosen path is not LTE but a stick is in the port, say so on the Setup screen. */
 static void scan_plugged(void) {
     long now = nl_now_ms();
@@ -1465,6 +1492,7 @@ int nl_setup_tick(int online, const char *local_ip, int checks) {
     NlPlan p;
     int want_check = 0;
     handle_request();
+    look_for_wifi_client();
     long now = nl_now_ms();
     if (g_path != NL_PATH_NONE && now >= g_next_probe) {
         if (g_path == NL_PATH_USB_SETUP) phone_probe(online, local_ip, checks);

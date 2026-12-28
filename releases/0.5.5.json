@@ -1,0 +1,13 @@
+{
+  "name": "NetLink",
+  "version": "0.5.5",
+  "sha256": "adc6fb6f741ce40b694f751ecc026be8fd35037331b08912590ff9f4c7a5c632",
+  "bytes": 211672,
+  "files": 7,
+  "released": "2026-12-28",
+  "notes": [
+    "The iPhone hotspot over the head unit's own Wi-Fi client, shown only when the car is coded for it; not checked on a car yet. The log counts packets damaged on the ESP32's serial link."
+  ],
+  "requires": [],
+  "commit": "7d184d841239604c07f0439f0e0f495b842f80c7"
+}

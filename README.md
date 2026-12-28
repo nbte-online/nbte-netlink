@@ -24,19 +24,26 @@ User-Agent `NetLink/0.1`, no personal data in requests.
 - Does not work: internet from an iPhone over the USB cable. The test took the head unit down with 0.5.0 and again
   with 0.5.3, which also took the test up at every start, so iDrive kept restarting until the iPhone was unplugged.
   The cause is unknown. Since 0.5.4 the test is off and never resumes by itself.
-- Bluetooth and direct Wi-Fi failed on the car.
+- Bluetooth failed on the car. Direct Wi-Fi failed too: the head unit makes a Wi-Fi client interface (`wcl0`) only when
+  `WLAN_CLIENT` is coded, and it was not. The path is back for cars where that interface exists; not checked on a car yet.
+- The ESP32 board over USB is slow on the car, about 20 KB/s. Since 0.5.5 the log says every 5 minutes how many packets
+  came damaged over the serial link and the best speed seen, to find out where the speed goes.
 
 ## Setup
 
-Internet → Setup offers two choices, and a third one in the lab.
+Internet → Setup offers two choices, a third one when the head unit has a Wi-Fi client interface, and one in the lab.
 
 | Path | Key | What to connect |
 |---|---|---|
 | ESP32 via USB | `esp-usb` | ESP32 with firmware that shares a phone hotspot |
+| iPhone Wi-Fi hotspot, only with a Wi-Fi client interface | `wifi-client` | nothing; the phone shares its hotspot |
 | LTE USB modem | `lte-usb` | USB stick in HiLink router mode with CDC-ECM and gateway `192.168.8.1` |
 | iPhone via USB (test), off by default | `usb-setup` | iPhone with Personal Hotspot enabled |
 
-Bluetooth and direct Wi-Fi hotspot connections failed on the car. A saved selection of either is ignored.
+**iPhone Wi-Fi hotspot** shows only when an interface from `wifi_iface=` (default `wcl,sta,mlan,wlan`) exists. The stock
+service creates `wcl0` when `WLAN_CLIENT` is coded active; NetLink does not change that coding. Type the hotspot's name and
+password; NetLink starts `wpa_supplicant -D wext`, opens the firewall for the interface and asks for an address.
+Bluetooth failed on the car. A selection of Bluetooth or Wi-Fi saved by an old version is ignored.
 
 For ESP32, press **Choose the hotspot**, select a network or **Type the name**, then enter the password.
 **All steps** shows the full sequence. **Try again** repeats the check.
