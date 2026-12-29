@@ -4,6 +4,7 @@ DNS / HTTP servers of test_netlink for the internet check.
 
     python3 -m unittest NetLink.tests.test_setup_run        (from apps/)
 """
+import glob
 import os
 import re
 import shutil
@@ -51,8 +52,12 @@ while read -r cmd arg; do
              echo $id > $F/last; cp $F/value $F/stored
              printf '#STORED\n#PENDING CHANGE_ID=%s#LAST STORED CHANGE_ID=%s\n' $id $id
            fi ;;
-    dumpc) echo "setc $G.WLAN_CLIENT=$(cat $F/value)"; echo "setc $G.WLAN_AP=AKTIV"
-           echo "setc $G.WLAN_WIFI_DIRECT=AKTIV" ;;
+    dumpc) [ -f $F/nodump ] && { echo "#ERROR: dump"; continue; }
+           case "$arg" in          # as the real one: a group is one hexadecimal value, no parameter names in it
+             $G) echo "SysetShell> setc $G=00$(cksum < $F/value | cut -c1-4)" ;;
+             $G.WLAN_CLIENT|WLAN_CLIENT) echo "SysetShell> setc $G.WLAN_CLIENT=$(cat $F/value)" ;;
+             *) echo "#ERROR: unknown key $arg" ;;
+           esac ;;
     caflist) echo "$G.WLAN_CLIENT.NICHT_AKTIV=0x00"; echo "$G.WLAN_CLIENT.AKTIV=0x01" ;;
     exit) exit 0 ;;
   esac
@@ -530,6 +535,79 @@ esac
         self.assertGreaterEqual(self.read(self.f("pump.log")).count("start"), 2)
         self.assertNotIn("Done: the internet works", "\n".join(self.screen()))
 
+    def stick_driver(self):
+        """A stand-in for wifistick: shows the status and the lease the test wrote, and says how it ended."""
+        self.write(self.f("usb"), "USB 0\nDevice Address : 3\nVendor : 0x2357\nProduct : 0x012e\n")
+        sock = tempfile.mkdtemp(dir="/tmp")
+        self.addCleanup(shutil.rmtree, sock)
+        os.makedirs(os.path.join(sock, "dev"))
+        self.write(os.path.join(sock, "dev/socket"), "")
+        program = os.path.join(self.plugin, "wifistick-qnx")
+        self.write(program, """#!/bin/sh
+F=@FAKE@
+echo "$@" >> $F/stick.log
+trap 'echo ended >> $F/stick.log; exit 0' TERM
+while :; do
+  cat "$6" > $F/stick-network 2>/dev/null || : > $F/stick-network
+  cp $F/stick-status $2/wifistick-status
+  if [ -f $F/stick-lease ]; then cp $F/stick-lease $2/wifistick-lease; else rm -f $2/wifistick-lease; fi
+  sleep 0.2
+done
+""".replace("@FAKE@", self.fake))
+        os.chmod(program, stat.S_IRWXU)
+        self.write(self.f("stick-status"), "choose Choose the hotspot\n")
+        self.write(os.path.join(self.bin, "ifconfig"), """#!/bin/sh
+F=@FAKE@
+echo "$@" >> $F/ifconfig.log
+case "$*" in
+    -a) cat $F/ifconfig ;;
+    tun0) [ -f $F/tun ] ;;
+    "tun0 create") : > $F/tun ;;
+    *delete) cp $F/plain $F/ifconfig ;;
+    tun0*netmask*) cp $F/tun-up $F/ifconfig ;;
+esac
+""".replace("@FAKE@", self.fake))
+        self.write(self.f("plain"), IFCONFIG)
+        self.write(self.f("tun-up"), IFCONFIG + ECM_ADDR.replace("ecm0", "tun0"))
+        self.write(self.conf, self.read(self.conf) + "usb_sock=%s\n" % sock)
+
+    def wait_file(self, name, text, timeout=15):
+        end = time.time() + timeout
+        while text not in self.read(self.f(name)):
+            self.assertLess(time.time(), end, "%s: %r" % (name, self.read(self.f(name))))
+            time.sleep(0.1)
+
+    def test_wifi_stick(self):
+        """From the choice in the menu to the internet, another hotspot, a lost link, and the end."""
+        self.stick_driver()
+        self.write(self.f("pf-filter_USB"), "pass quick on ecm0 all\n")   # our own stack has no firewall
+        self.start()
+        self.request("path wifi-stick")
+        self.wait_file("stick.log", "/dev/tun0")
+        self.assertIn("tun0 create", self.read(self.f("ifconfig.log")))
+        self.request("hotspot\nPhone\nwrong horse\n")
+        self.wait_file("stick-network", "Phone\nwrong horse\n")
+        self.write(self.f("stick-status"), "password The password is wrong\n")
+        self.wait_for("Wrong password")
+        self.request("hotspot\nPhone\ncorrect horse\n")
+        self.wait_file("stick-network", "correct horse")
+        self.write(self.f("stick-lease"), "172.20.10.5 172.20.10.1 255.255.255.240\n")
+        self.write(self.f("stick-status"), "online The hotspot is joined\n")
+        self.wait_for("Done: the internet works", 40)
+        self.assertIn("tun0 172.20.10.5 172.20.10.1 netmask 255.255.255.240 up", self.read(self.f("ifconfig.log")))
+        self.assertIn("add default 172.20.10.1", self.read(self.f("route.log")))
+        self.assertEqual(self.read(self.f("stick.log")).count("--state"), 1)
+        os.unlink(self.f("stick-lease"))
+        self.write(self.f("stick-status"), "not-found The hotspot is not seen\n")
+        self.wait_file("ifconfig.log", "tun0 172.20.10.5 delete")
+        self.request("path none")
+        self.wait_file("stick.log", "ended")
+        end = time.time() + 10
+        while os.path.exists(os.path.join(self.state, "wifistick-conf")):
+            self.assertLess(time.time(), end, "the password stays in RAM")
+            time.sleep(0.1)
+        self.assertNotIn("horse", self.read(os.path.join(self.state, "netlink.log")))
+
     def test_esp_survives_plugin_replacement(self):
         self.start()
         self.request("path esp-usb")
@@ -565,6 +643,10 @@ esac
         self.assertIn("setc NETZWERK.WLAN_CLIENT=AKTIV\nstore", self.read(self.f("coding.log")))
         self.assertEqual(self.read(self.f("stored")), "AKTIV\n")
         self.assertEqual(self.read(os.path.join(self.data, "backups", "wlan-before.txt")), "NICHT_AKTIV\n")
+        dump, = glob.glob(os.path.join(self.data, "backups", "coding-*.txt"))
+        self.assertRegex(self.read(dump), r"\ANETZWERK\.WLAN_CLIENT=NICHT_AKTIV\n(?s:.*)setc NETZWERK=00\d+\n"
+                                          r"(?s:.*)setc NETZWERK\.WLAN_CLIENT=NICHT_AKTIV\n")
+        self.assertNotIn("did not dump", self.read(os.path.join(self.state, "netlink.log")))
         record = os.path.join(self.data, "coding-pending.txt")
         self.assertEqual(self.read(record), "WLAN_CLIENT=AKTIV\n")
         self.restart_unit()                                  # no wcl0 yet: nothing is written again
@@ -582,6 +664,27 @@ esac
         self.request("reset")
         self.wait_for("No path chosen")
         self.assertTrue(self.read(self.f("wpa.log")).endswith("TERMINATE\n"))
+
+    def test_a_refused_dump_does_not_block_the_coding(self):
+        """The value getc gave is the backup undo needs; the missing dump is in the log."""
+        self.wifi_client()
+        self.write(self.f("nodump"), "")
+        self.ask_for_coding()
+        self.request("confirm")
+        self.wait_for("Coded. Restart the head unit")
+        dump, = glob.glob(os.path.join(self.data, "backups", "coding-*.txt"))
+        self.assertTrue(self.read(dump).startswith("NETZWERK.WLAN_CLIENT=NICHT_AKTIV\n"))
+        self.assertIn("did not dump NETZWERK.WLAN_CLIENT", self.read(os.path.join(self.state, "netlink.log")))
+
+    def test_without_a_place_for_the_backup_nothing_is_written(self):
+        """No backup file, no coding: the unit's shell never gets a setc."""
+        self.wifi_client()
+        self.ask_for_coding()
+        shutil.rmtree(os.path.join(self.data, "backups"), True)
+        self.write(os.path.join(self.data, "backups"), "a file where the folder must be")
+        self.request("confirm")
+        self.wait_for("Backup failed: not written")
+        self.assertNotIn("setc", self.read(self.f("coding.log")))
 
     def wifi_client(self, *networks):
         """The Wi-Fi client's program and the networks in the air: (level, lock, name)."""

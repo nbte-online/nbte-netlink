@@ -22,6 +22,9 @@
       <combinedAction id="763">
         <actions><raAction id="764" /><hmiAction id="765" target="850" /></actions>
       </combinedAction>
+      <combinedAction id="766">
+        <actions><raAction id="767" /><hmiAction id="768" target="850" /></actions>
+      </combinedAction>
       <raAction id="712" />
       <raAction id="713" />
       <raAction id="714" />
@@ -128,6 +131,7 @@
           <button id="843" action="706" text="ESP32 via USB" />
           <button id="844" action="709" text="LTE USB modem" />
           <button id="847" action="763" text="iPhone Wi-Fi hotspot" />
+          <button id="848" action="766" text="USB Wi-Fi stick"><properties><property id="3" value="false"/></properties></button>
           <button id="846" action="760" text="iPhone via USB (test)"><properties><property id="3" value="false"/></properties></button>
         </components>
       </hmiState>

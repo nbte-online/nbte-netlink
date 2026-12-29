@@ -1,0 +1,13 @@
+{
+  "name": "NetLink",
+  "version": "0.5.9",
+  "sha256": "499505a342baa3a854c40b33a0487c588fc147967ccbb160c23aba1a743d715b",
+  "bytes": 245766,
+  "files": 7,
+  "released": "2026-12-29",
+  "notes": [
+    "The coding backup for the Wi-Fi client works with the unit's own coding shell (0.5.8 stopped with: Backup failed: not written)."
+  ],
+  "requires": [],
+  "commit": "f44f84d7c0196878a91c868f5110d514a7cee82f"
+}

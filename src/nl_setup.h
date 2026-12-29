@@ -8,6 +8,8 @@
  *   LTE USB    lte-usb    HiLink router over CDC-ECM on the main stack
  *   ESP32 USB  esp-usb    an ESP32-S3 in the car USB port shows up as a USB network (CDC-ECM) device and routes to
  *                         the iPhone hotspot over its own Wi-Fi; NetLink runs its own network stack /nbte for it
+ *   Wi-Fi USB  wifi-stick a USB Wi-Fi stick joins the hotspot; our own driver (wifi/, the wifistick program) serves
+ *                         it and gives its packets to the stack /nbte through a tun interface
  *
  * Parsers for the tool output the daemon reads (coding shell, ifconfig, usb) live here too.
  */
@@ -15,7 +17,7 @@
 #define NL_SETUP_H
 
 enum { NL_PATH_NONE, NL_PATH_BT_PHONE, NL_PATH_WIFI, NL_PATH_ESP_USB, NL_PATH_ESP_BT, NL_PATH_LTE_USB,
-       NL_PATH_USB_SETUP, NL_PATH_COUNT };
+       NL_PATH_USB_SETUP, NL_PATH_STICK, NL_PATH_COUNT };
 
 const char *nl_path_key(int path);              /* "esp-usb", "lte-usb" or "none" */
 const char *nl_path_title(int path);            /* "LTE USB modem" ... ; fits a screen row */
@@ -27,6 +29,12 @@ enum { NL_USB_NCM, NL_USB_MAIN, NL_USB_ECM, NL_USB_MODE, NL_USB_IPHETH, NL_USB_V
 #define NL_USB_ALL_FAILED ((1 << NL_USB_VARIANTS) - 1)
 /* Variants that touch the head unit's own network stack or the iPhone's USB mode: skipped unless usb_risky=1 */
 #define NL_USB_RISKY ((1 << NL_USB_MAIN) | (1 << NL_USB_MODE))
+
+/* What the wifistick program says about itself: the first word of <state>/wifistick-status. NONE: it does not run. */
+enum { NL_STICK_NONE, NL_STICK_OFF, NL_STICK_STARTING, NL_STICK_ABSENT, NL_STICK_FAILED, NL_STICK_CHOOSE,
+       NL_STICK_NOT_FOUND, NL_STICK_JOINING, NL_STICK_PASSWORD, NL_STICK_SECURITY, NL_STICK_REFUSED, NL_STICK_SILENT,
+       NL_STICK_ADDRESS, NL_STICK_ONLINE };
+int nl_stick_word(const char *status);          /* "password Wrong password" -> NL_STICK_PASSWORD */
 
 /* What the daemon found on the head unit for the chosen path. */
 typedef struct {
@@ -51,6 +59,7 @@ typedef struct {
     int firewall_open;          /* our pass rule for the interface is loaded */
     int online;                 /* the last internet check went through this path */
     int checked;                /* an internet check finished after the interface got its address */
+    int stick;                  /* wifi-stick: NL_STICK_*, what the driver program says */
     int coding_backup;          /* the value before our first write is saved: the change can be undone */
 } NlFacts;
 
@@ -149,6 +158,11 @@ int nl_usb_find_net(const char *text, const int *busy, int nbusy, int *bus, int 
 /* A USB-serial bridge of an ESP32 dev board in `usb -v` output: Silicon Labs CP210x (0x10c4), WCH CH34x (0x1a86),
  * FTDI (0x0403). -> 1 found, *vendor and *product for devc-serusb ("-d vid=0x10c4,did=0xea60"). */
 int nl_usb_find_serial(const char *text, int *vendor, int *product);
+/* A Wi-Fi stick our driver serves (RTL8812BU / RTL8822BU, the list of rtw88's rtw8822bu.c) in `usb -v` output.
+ * -> 1 found, *vendor and *product. */
+int nl_usb_find_stick(const char *text, int *vendor, int *product);
+/* The address of <state>/wifistick-lease, "ip gateway mask": three IPv4 addresses. -> 1 whole, 0 not usable. */
+int nl_stick_lease(const char *text, char ip[16], char gateway[16], char mask[16]);
 /* USB devices that devnp-ecm.so already serves, from `pidin arg` ("busnum=B,devnum=D"). -> count. */
 int nl_pidin_usb_busy(const char *text, int *busy, int max);
 /* pids of the `pidin arg` lines that contain `word1` and `word2` (may be 0). -> count. */

@@ -3,10 +3,10 @@
 #include "nl_setup.h"
 
 static const char *const kKeys[NL_PATH_COUNT] = {"none", "bt-phone", "wifi-client", "esp-usb", "esp-bt", "lte-usb",
-                                                "usb-setup"};
+                                                "usb-setup", "wifi-stick"};
 static const char *const kTitles[NL_PATH_COUNT] = {"No setup", "iPhone via Bluetooth", "iPhone Wi-Fi hotspot",
                                                    "ESP32 via USB", "ESP32 via Bluetooth", "LTE USB modem",
-                                                   "iPhone via USB (test)"};
+                                                   "iPhone via USB (test)", "USB Wi-Fi stick"};
 
 const char *nl_path_key(int path) { return path > 0 && path < NL_PATH_COUNT ? kKeys[path] : kKeys[0]; }
 const char *nl_path_title(int path) { return path > 0 && path < NL_PATH_COUNT ? kTitles[path] : kTitles[0]; }
@@ -18,7 +18,9 @@ int nl_path_parse(const char *key) {
 }
 
 int nl_path_uses_pan(int path) { return path == NL_PATH_BT_PHONE || path == NL_PATH_ESP_BT; }
-int nl_path_needs_hotspot(int path) { return path == NL_PATH_WIFI || path == NL_PATH_ESP_USB; }
+int nl_path_needs_hotspot(int path) {
+    return path == NL_PATH_WIFI || path == NL_PATH_ESP_USB || path == NL_PATH_STICK;
+}
 
 void nl_facts_init(NlFacts *f) {
     memset(f, 0, sizeof *f);
@@ -158,6 +160,34 @@ static void plan_esp_usb(Builder *b, const NlFacts *f) {
     internet_step(b, f, "ESP32 has no internet: is the", "iPhone hotspot on?");
 }
 
+/* The hint rows of "Join the hotspot": what stands in the way, by the word of the driver program. */
+static void stick_join_hints(NlPlan *p, int word) {
+    p->user = NL_USER_HOTSPOT;
+    switch (word) {
+    case NL_STICK_NOT_FOUND: hints(p, "The hotspot is not seen:", "is it on?"); break;
+    case NL_STICK_PASSWORD: hints(p, "Wrong password:", "choose the hotspot again"); break;
+    case NL_STICK_SECURITY: hints(p, "Turn on Maximize Compatibility", "in the iPhone hotspot settings"); break;
+    case NL_STICK_REFUSED:
+    case NL_STICK_SILENT: hints(p, "The hotspot does not answer:", "turn it off and on again"); break;
+    default: hints(p, "Joining the hotspot...", 0); break;
+    }
+}
+
+/* No firewall step: like the ESP32 this is our own network stack, which has no rules. */
+static void plan_stick(Builder *b, const NlFacts *f) {
+    if (step(b, "Plug in the Wi-Fi stick", f->usb_found))
+        hints(b->p, "Plug the stick straight into", "the car's USB port, no hub");
+    if (step(b, "Start the stick", f->usb_stack)) {
+        b->p->action = NL_ACT_USB_STACK;
+        if (f->stick == NL_STICK_FAILED) hints(b->p, "The stick does not start:", "take it out and put it in again");
+        else hints(b->p, kWait, 0);
+    }
+    hotspot_step(b, f);
+    if (step(b, "Join the hotspot", f->joined)) stick_join_hints(b->p, f->stick);
+    address_step(b, f);
+    internet_step(b, f, "No internet over Wi-Fi:", "is mobile data on?");
+}
+
 static void plan_lte(Builder *b, const NlFacts *f) {
     if (step(b, "Plug in the LTE stick", f->usb_found)) {
         if (f->usb_present) hints(b->p, "No CDC-ECM HiLink stick.", "Modem mode? Switch to HiLink.");
@@ -214,6 +244,7 @@ void nl_setup_plan(int path, const NlFacts *f, int confirmed, NlPlan *p) {
     case NL_PATH_ESP_BT: plan_pan(&b, f, confirmed, 1); break;
     case NL_PATH_WIFI: plan_wifi(&b, f, confirmed); break;
     case NL_PATH_ESP_USB: plan_esp_usb(&b, f); break;
+    case NL_PATH_STICK: plan_stick(&b, f); break;
     default: hints(p, "Choose how the internet comes in", 0); break;     /* row 2: the status */
     }
     if (!b.found) {
@@ -643,6 +674,64 @@ int nl_usb_find_serial(const char *text, int *vendor, int *product) {
         }
     }
     return 0;
+}
+
+static int known_stick(long vendor, long product) {
+    static const unsigned short known[][2] = {
+        {0x0bda, 0xb812}, {0x0bda, 0xb82c}, {0x0bda, 0x2102}, {0x7392, 0xb822}, {0x7392, 0xc822},
+        {0x7392, 0xd822}, {0x7392, 0xe822}, {0x7392, 0xf822}, {0x0bda, 0xb81a}, {0x0b05, 0x1841},
+        {0x0b05, 0x184c}, {0x0b05, 0x19aa}, {0x0b05, 0x1870}, {0x0b05, 0x1874}, {0x2001, 0x331e},
+        {0x2001, 0x331c}, {0x2001, 0x331f}, {0x13b1, 0x0043}, {0x13b1, 0x0045}, {0x2357, 0x012d},
+        {0x2357, 0x0138}, {0x2357, 0x0115}, {0x2357, 0x012e}, {0x2357, 0x0116}, {0x2357, 0x0117},
+        {0x0846, 0x9055}, {0x0e66, 0x0025}, {0x04ca, 0x8602}, {0x20f4, 0x808a}, {0x20f4, 0x805a},
+        {0x056e, 0x4011}, {0x2c4e, 0x0107}, {0x2c4e, 0x010a}, {0x2001, 0x3322}, {0x0411, 0x03d1},
+        {0x0411, 0x03d0},
+    };
+    for (unsigned i = 0; i < sizeof known / sizeof known[0]; i++)
+        if (vendor == known[i][0] && product == known[i][1]) return 1;
+    return 0;
+}
+
+int nl_usb_find_stick(const char *text, int *vendor, int *product) {
+    char buf[160];
+    long v = -1, pr = -1;
+    FOR_EACH_LINE(text, buf) {
+        const char *s = buf + strspn(buf, " \t");
+        if (field(s, "Device Address") >= 0 || !strncmp(s, "USB ", 4)) v = pr = -1;
+        else if (field(s, "Vendor") >= 0) v = field(s, "Vendor");
+        else if (field(s, "Product") >= 0) pr = field(s, "Product");
+        if (!known_stick(v, pr)) continue;
+        *vendor = (int)v;
+        *product = (int)pr;
+        return 1;
+    }
+    return 0;
+}
+
+int nl_stick_word(const char *status) {
+    static const char *const words[] = {"", "off", "starting", "no-stick", "failed", "choose", "not-found", "joining",
+                                        "password", "security", "refused", "silent", "address", "online"};
+    size_t n = status ? strcspn(status, " \r\n") : 0;
+    for (int i = 1; n && i < (int)(sizeof words / sizeof words[0]); i++)
+        if (strlen(words[i]) == n && !strncmp(status, words[i], n)) return i;
+    return NL_STICK_NONE;
+}
+
+/* One dotted IPv4 address at *text; steps over it and the blanks after it. */
+static int take_address(const char **text, char out[16]) {
+    size_t n = strspn(*text, "0123456789.");
+    int parts = 1;
+    if (n < 7 || n > 15) return 0;
+    memcpy(out, *text, n);
+    out[n] = 0;
+    for (const char *s = out; *s; s++) parts += *s == '.';
+    *text += n;
+    *text += strspn(*text, " \r\n");
+    return parts == 4;
+}
+
+int nl_stick_lease(const char *text, char ip[16], char gateway[16], char mask[16]) {
+    return text && take_address(&text, ip) && take_address(&text, gateway) && take_address(&text, mask) && !*text;
 }
 
 int nl_slip_encode(int kind, const unsigned char *in, int n, unsigned char *out, int cap) {

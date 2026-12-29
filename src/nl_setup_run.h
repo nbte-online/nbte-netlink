@@ -4,7 +4,7 @@
  * Files:
  *   /var/opt/netlink/setup.conf             path, hotspot name and password (0600); read at start, so the path is
  *                                       reapplied after every head unit restart
- *   /var/opt/netlink/backups/coding-*.txt   the whole coding (dumpc) before each coding write
+ *   /var/opt/netlink/backups/coding-*.txt   before a coding write: the value (getc), the shell's dump of its group
  *   /var/opt/netlink/backups/pan-before.txt, wlan-before.txt
  *                                       the value before our first write (kept, never overwritten)
  *   /var/opt/netlink/coding-pending.txt     "NAME=value" we wrote: compared after the restart, then removed
@@ -37,6 +37,9 @@ void nl_hilink_status(char *out, int cap);
 void nl_setup_conf_defaults(void);
 int nl_setup_conf_key(const char *key, const char *value);          /* netlink.conf keys; -> 1 consumed */
 void nl_setup_start(const char *plugin_dir, NlPostFn post);         /* loads setup.conf */
+
+/* Ends the stick's program, also one an earlier daemon left: its file can be replaced then. */
+void nl_setup_stop_stick(void);
 
 /* Restrict the check to the iPhone stack when addressed. NULL allows normal discovery. */
 const char *nl_setup_check_sock(void);

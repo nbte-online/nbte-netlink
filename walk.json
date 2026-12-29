@@ -22,6 +22,7 @@
     "internet through the hotspot, beside CarPlay"
   ],
   "skip": {
+    "848": "shown only when the USB Wi-Fi stick's firmware lies beside the daemon; this package has none",
     "846": "hidden: the iPhone USB test is switched off since it restarted the unit's screen"
   },
   "walk": [

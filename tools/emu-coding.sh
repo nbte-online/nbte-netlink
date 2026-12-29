@@ -29,8 +29,12 @@ while read -r cmd arg; do
              echo $id > $D.last
              echo "#PENDING CHANGE_ID=$id#LAST STORED CHANGE_ID=$id"
            else echo "#PENDING CHANGE_ID=${id}Store will be executed only in 'FullyOperable' state."; fi ;;
-    dumpc) for v in PAN_PROFILE WLAN_CLIENT; do echo "setc $G.$v=$(cat $D.$v)"; done
-           echo "setc $G.DUN_PROFILE=AKTIV" ;;
+    dumpc) if [ "$arg" = $G ]; then           # a group is one hexadecimal value, no parameter names in it
+             pan=00; [ "$(cat $D.PAN_PROFILE)" = AKTIV ] && pan=04
+             wlan=0a; [ "$(cat $D.WLAN_CLIENT)" = AKTIV ] && wlan=0e
+             echo "setc $G=00$pan$wlan"
+           elif [ -f "$D.$name" ]; then echo "setc $G.$name=$(cat $D.$name)"
+           else echo "ERROR unknown parameter $arg"; fi ;;
     caflist) name=${name%.*}
              echo "$G.$name.NICHT_AKTIV=0x00"
              echo "$G.$name.AKTIV=0x01" ;;

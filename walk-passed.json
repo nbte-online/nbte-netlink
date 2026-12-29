@@ -1,6 +1,6 @@
 {
-  "version": "0.5.8",
-  "sha256": "9356fa4b2e6e3eba642fa3d11a4ab576307727d76270c99b88f522b4b89f9f02",
+  "version": "0.5.9",
+  "sha256": "499505a342baa3a854c40b33a0487c588fc147967ccbb160c23aba1a743d715b",
   "walked": "2026-12-29",
   "pressed": [
     "Check now",
@@ -28,6 +28,7 @@
     "Start over"
   ],
   "skipped": {
+    "USB Wi-Fi stick": "shown only when the USB Wi-Fi stick's firmware lies beside the daemon; this package has none",
     "iPhone via USB (test)": "hidden: the iPhone USB test is switched off since it restarted the unit's screen"
   },
   "stand_ins": [

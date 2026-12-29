@@ -1,7 +1,9 @@
 /* nl_setup_run.c - NetLink Setup in the daemon: probes, actions, requests, setup.txt; see nl_setup_run.h. */
+#include "nl_net.h"
 #include "nl_sys.h"
 #include "nl_setup.h"
 #include "nl_setup_run.h"
+#include "nl_stick.h"
 #include "nl_wpa.h"
 
 #define BIG 65536
@@ -31,6 +33,7 @@ static struct {
     char esp_local[24];         /* our end of the USB-serial link (tun0 on /nbte) */
     unsigned serial_baud;       /* devc-serusb -b, the ESP32 firmware's SERIAL_BAUD */
     char slip_tun[64];          /* the tun device of /nbte, "" = <usb_sock>/dev/tun0 */
+    char stick_program[200];    /* the driver of a USB Wi-Fi stick, "" = <plugin dir>/wifistick-qnx */
     char self[200];             /* netlink-qnx itself (for "slip"), "" = <plugin dir>/netlink-qnx */
     char data[160];             /* owner state: /var/opt/netlink on the car */
     char deck_backup[160];      /* App Installer backups of old plugin folders: <dir>/NetLink.<stamp>/ */
@@ -83,6 +86,9 @@ static char g_out[BIG];
 static int g_serial, g_ser_vid, g_ser_did;  /* esp-usb: a USB-serial ESP32 (no CDC network): SLIP over tun0 */
 static int g_serusb_pid, g_slip_pid, g_usb_kind_known, g_slip_restarts;
 static long g_slip_at;                  /* nl_now_ms() when the pump started */
+static char g_stick_address[64];        /* wifi-stick: the lease tun0 has now, "" none */
+static long g_stick_stack_at;           /* wifi-stick: when the empty stack was started */
+#define STACK_START_MS 10000            /* no second io-pkt while the first may still be coming up */
 static int g_hotspot_new;               /* a hotspot was just entered: send it, even the same name (new password) */
 #define STORE_EXTRA_MS 20000            /* the shell waits 10 s after a stored change, 30 s after a state change */
 #define READY_TRIES 12                  /* a confirmed coding write waits this many tries (15 s each) for the unit */
@@ -120,7 +126,7 @@ int nl_setup_conf_key(const char *k, const char *v) {
     STR("wpa_dir", wpa_dir) STR("wpa_stock", wpa_stock) STR("pf_anchor_bt", pf_anchor_bt)
     STR("pf_anchor_wifi", pf_anchor_wifi) STR("usb_sock", usb_sock) STR("esp_addr", esp_addr)
     STR("esp_path", esp_path) STR("tool_dir", tool_dir) STR("esp_local", esp_local) STR("slip_tun", slip_tun)
-    STR("self", self)
+    STR("self", self) STR("stick_program", stick_program)
 #ifndef QNX_TARGET
     STR("data_dir", data) STR("deck_backup", deck_backup)
 #endif
@@ -161,7 +167,7 @@ static const char *tool(const char *name) {
 
 static const char *path_sock(void) {
     if (g_path == NL_PATH_USB_SETUP && F.usb_variant != NL_USB_MAIN) return K.usb_sock;
-    if (g_path == NL_PATH_ESP_USB) return K.usb_sock;
+    if (g_path == NL_PATH_ESP_USB || g_path == NL_PATH_STICK) return K.usb_sock;
     if (g_path == NL_PATH_WIFI) return K.wifi_sock;
     return "";
 }
@@ -438,22 +444,38 @@ static void read_coding(void) {
     if (!F.coding_written) compare_with_record(g_code_raw);
 }
 
+/* the shell's "setc NAME=value" line for `name` is in the dump; its own usage text names no value */
+static int dumped(const char *text, const char *name) {
+    char want[128];
+    int n = snprintf(want, sizeof want, "setc %s=", name);
+    const char *at = name[0] ? strstr(text, want) : 0;
+    return at && (unsigned char)at[n] > ' ';
+}
+
+/* Two dumps for the owner's file: the group (one hexadecimal value, no parameter names) and the parameter. What undo
+ * needs is the value getc gave: without it nothing is written, a refused dump is only noted. */
 static int save_backup(void) {
-    char dir[240], path[280];
-    char script[96];
-    snprintf(script, sizeof script, "dumpc %s\nexit\n", g_code_group);      /* the whole group of the parameter */
-    const char *dot = strrchr(coding_param(), '.');
-    if (coding(script) < 0 || strlen(g_out) < 64 || !strstr(g_out, dot ? dot + 1 : coding_param())) return 0;
-    snprintf(dir, sizeof dir, "%s/backups", K.data);
-    mkdir(dir, 0700);
-    snprintf(path, sizeof path, "%s/coding-%ld.txt", dir, (long)time(0));
-    if (nl_write_private(path, g_out) != 0) return 0;
-    nl_log("setup: coding backup %s (%d bytes)", path, (int)strlen(g_out));
+    static char text[sizeof g_out + 256];
+    char path[280], script[240];
+    const char *full = g_code_full[0] ? g_code_full : coding_param();
+    if (!g_code_raw[0]) { nl_log("setup: no coding backup: the value before the change is not known"); return 0; }
+    snprintf(script, sizeof script, "dumpc %s\ndumpc %s\nexit\n", g_code_group[0] ? g_code_group : full, full);
+    if (coding(script) < 0) g_out[0] = 0;
+    if (!dumped(g_out, full) || (g_code_group[0] && !dumped(g_out, g_code_group)))
+        nl_log("setup: the shell did not dump %s (%d bytes), its value is saved alone", full, (int)strlen(g_out));
+    snprintf(path, sizeof path, "%s/backups", K.data);
+    mkdir(path, 0700);
+    snprintf(path, sizeof path, "%s/backups/coding-%ld.txt", K.data, (long)time(0));
+    snprintf(text, sizeof text, "%s=%s\n%s\n", full, g_code_raw, g_out);
+    if (nl_write_private(path, text) != 0) { nl_log("setup: cannot write %s: error %d", path, NL_ERRNO); return 0; }
+    nl_log("setup: coding backup %s (%d bytes)", path, (int)strlen(text));
     before_path(path, sizeof path);
-    if (access(path, F_OK) != 0) {                   /* the value before our first write stays the restore point */
-        char line[80];
-        snprintf(line, sizeof line, "%s\n", g_code_raw);
-        if (nl_write_private(path, line) != 0) return 0;
+    if (access(path, F_OK) != 0) {
+        snprintf(script, sizeof script, "%s\n", g_code_raw);
+        if (nl_write_private(path, script) != 0) {
+            nl_log("setup: cannot write %s: error %d", path, NL_ERRNO);
+            return 0;
+        }
     }
     return 1;
 }
@@ -513,7 +535,8 @@ static void write_coding(void) {
 static int find_iface(const char *text) {
     char list[64];
     snprintf(list, sizeof list, "%s", g_path == NL_PATH_WIFI ? K.wifi_iface :
-                                      g_path == NL_PATH_ESP_USB ? "ecm,tun" : K.bt_iface);
+                                      g_path == NL_PATH_ESP_USB ? "ecm,tun" :
+                                      g_path == NL_PATH_STICK ? "tun" : K.bt_iface);
     for (char *p = list; p && *p;) {
         char *comma = strchr(p, ',');
         if (comma) *comma++ = 0;
@@ -766,6 +789,46 @@ static void probe_wifi(void) {
     F.joined = !F.join_unsure || F.iface_ip[0] || now - g_joined_at > JOIN_UNSURE_MS;
 }
 
+/* The hotspot's address on tun0. The driver program owns the lease file and removes it when the link ends. */
+static void stick_address(void) {
+    char text[64], ip[16], gateway[16], mask[16];
+    nl_stick_lease_text(text, sizeof text);
+    if (!strcmp(text, g_stick_address)) return;
+    const char *forget[] = {tool("route"), "delete", "default", 0};
+    if (g_stick_address[0] && nl_stick_lease(g_stick_address, ip, gateway, mask)) {
+        const char *del[] = {tool("ifconfig"), "tun0", ip, "delete", 0};
+        run_on(K.usb_sock, forget, 0, 0, 0, 3000);
+        run_on(K.usb_sock, del, 0, 0, 0, 3000);
+    }
+    g_stick_address[0] = 0;
+    if (!text[0]) return;
+    if (!nl_stick_lease(text, ip, gateway, mask)) { nl_log("setup: the stick's address is not usable"); return; }
+    const char *add[] = {tool("ifconfig"), "tun0", ip, gateway, "netmask", mask, "up", 0};
+    const char *route[] = {tool("route"), "add", "default", gateway, 0};
+    if (run_on(K.usb_sock, add, 0, 0, 0, 3000)) { status("Cannot set the address"); return; }
+    run_on(K.usb_sock, forget, 0, 0, 0, 3000);       /* one of an earlier run would be in the way */
+    if (run_on(K.usb_sock, route, 0, 0, 0, 3000)) { status("Cannot set the route"); return; }
+    snprintf(g_stick_address, sizeof g_stick_address, "%s", text);
+}
+
+static void probe_stick(void) {
+    static const char *const words[] = {"does not run", "off", "starting", "not found", "does not start",
+                                        "no network chosen", "network not seen", "joining", "wrong password",
+                                        "network without WPA2", "refused", "no answer", "getting an address", "online"};
+    int was = F.stick, vendor, product;
+    F.stick = nl_stick_state();
+    if (F.stick == NL_STICK_NONE) {
+        const char *usb[] = {tool("usb"), "-v", 0};
+        F.usb_found = nl_run(usb, 0, 0, g_out, sizeof g_out, 3000) >= 0 && nl_usb_find_stick(g_out, &vendor, &product);
+    } else {
+        F.usb_found = F.stick != NL_STICK_ABSENT;
+    }
+    F.usb_stack = F.stick >= NL_STICK_CHOOSE;
+    F.joined = F.stick >= NL_STICK_ADDRESS;
+    if (F.stick != was) status("Wi-Fi stick: %s", words[F.stick]);
+    stick_address();
+}
+
 static void probe(int online, const char *local_ip, int checks) {
     char path[200], sockdir[64];
     const char *ifc[] = {tool("ifconfig"), "-a", 0};
@@ -778,6 +841,7 @@ static void probe(int online, const char *local_ip, int checks) {
     F.coding_backup = access(path, F_OK) == 0;
     F.hotspot_known = g_ssid[0] && g_psk[0];
     F.iface[0] = F.iface_ip[0] = 0;
+    if (g_path == NL_PATH_STICK) probe_stick();      /* sets tun0's address, so before the look at it */
     if (run_on(path_sock(), ifc, 0, g_out, sizeof g_out, 3000) == 0) {
         if (g_path == NL_PATH_LTE_USB)
             nl_ifconfig_find(g_out, "ecm0", 0, F.iface, sizeof F.iface, F.iface_ip, sizeof F.iface_ip);
@@ -913,6 +977,39 @@ static void start_empty_stack(void) {
     const char *pkt[] = {tool("io-pkt-v4-hc"), inst, "-ptcpip", prefix, 0};
     if (nl_spawn(pkt, 0) < 0) status("Cannot start io-pkt");
     else status("Network stack %s started", K.usb_sock);
+}
+
+void nl_setup_stop_stick(void) {
+    static char pidin[16384];
+    const char *ps[] = {tool("pidin"), "arg", 0};
+    if (nl_run(ps, 0, 0, pidin, sizeof pidin, 3000) >= 0) nl_stick_stop_strays(pidin);
+}
+
+/* One piece at a time: our network stack, its tun0, then the driver program that feeds it. */
+static void start_stick(void) {
+    char path[240], tun[96];
+    if (nl_stick_alive()) return;                    /* it tries again by itself */
+    snprintf(path, sizeof path, "%s/dev/socket", K.usb_sock);
+    if (access(path, F_OK)) {
+        g_next[NL_ACT_USB_STACK] = nl_now_ms() + 1000;
+        if (g_stick_stack_at && nl_now_ms() - g_stick_stack_at < STACK_START_MS) return;
+        g_stick_stack_at = nl_now_ms();
+        start_empty_stack();
+        return;
+    }
+    const char *show[] = {tool("ifconfig"), "tun0", 0}, *create[] = {tool("ifconfig"), "tun0", "create", 0};
+    if (run_on(K.usb_sock, show, 0, 0, 0, 3000) && run_on(K.usb_sock, create, 0, 0, 0, 3000)) {
+        status("Cannot create tun0");
+        return;
+    }
+    nl_setup_stop_stick();
+    if (K.slip_tun[0]) snprintf(tun, sizeof tun, "%s", K.slip_tun);
+    else snprintf(tun, sizeof tun, "%s/dev/tun0", K.usb_sock);
+    if (K.stick_program[0]) snprintf(path, sizeof path, "%s", K.stick_program);
+    else snprintf(path, sizeof path, "%s/wifistick-qnx", g_dir);
+    nl_stick_network(g_ssid, g_psk);
+    g_stick_address[0] = 0;
+    if (nl_stick_start(path, g_dir, tun)) status("Cannot start the stick's driver");
 }
 
 static void start_serial(void) {
@@ -1380,6 +1477,7 @@ static void attach_lte(void) {
 static void start_usb_stack(void) {
     int bus, dev;
     if (g_path == NL_PATH_LTE_USB) { attach_lte(); return; }
+    if (g_path == NL_PATH_STICK) { start_stick(); return; }
     char inst[12], devarg[80], prefix[48];
     if (!usb_scan(&bus, &dev)) {
         if (g_serial) start_serial();
@@ -1511,6 +1609,9 @@ static void reset(void) {
         return;
     }
     if (g_path == NL_PATH_LTE_USB) { reset_lte(); return; }
+    if (g_path == NL_PATH_STICK) nl_stick_stop();    /* before the network stack it writes to */
+    g_stick_address[0] = 0;
+    g_stick_stack_at = 0;
     leave_hotspot();
     if (g_wpa_ours) nl_wpa_quit();
     g_wpa_ours = 0;
@@ -1624,6 +1725,7 @@ static void handle_request(void) {
             F.esp_told = 0;
             g_hotspot_new = 1;
             leave_hotspot();                         /* rejoin with the new one */
+            if (g_path == NL_PATH_STICK) nl_stick_network(g_ssid, g_psk);
             save_conf();
             status("Hotspot saved: %s", g_ssid);
         }
@@ -1713,6 +1815,7 @@ int nl_setup_tick(int online, const char *local_ip, int checks) {
         case NL_ACT_JOIN: join_hotspot(); break;
         case NL_ACT_DHCP:
             if (g_path == NL_PATH_LTE_USB) address_lte();
+            else if (g_path == NL_PATH_STICK) break; /* the driver program asks for it, stick_address() sets it */
             else if (g_path != NL_PATH_USB_SETUP || F.usb_variant != NL_USB_IPHETH) start_dhcp();
             break;
         case NL_ACT_FIREWALL: open_firewall(); break;

@@ -15,7 +15,7 @@
 //   hmiState 830  location, coordinates, weather, wind
 //   hmiState 810  about text (static labels), version (raDataModel 80)
 //   hmiState 840  Setup (hmiAction 56): the paths; each button is a combinedAction whose raAction
-//                 (707 / 710 / 761 / 764) writes "path <key>" to /dev/shmem/netlink/setup-request and opens 850
+//                 (707 / 710 / 761 / 764 / 767) writes "path <key>" to /dev/shmem/netlink/setup-request and opens 850
 //   hmiState 920  Choose the hotspot (button 865 on 850, hmiAction 937): the ESP32's scan as buttons 921..926
 //                 (raAction 931..936, labels 941..946, note 947); a pick opens 900 (focusEvent 65); Type the name
 //                 (hmiAction 718) opens the speller
@@ -53,7 +53,7 @@ const unsigned kSetupModel0 = 720, kSetupModelLines = 10, kHeadingModel = 750;
 const unsigned kHeadingLine = 10, kButtonLine = 11, kUndoLine = 12, kSetupLineCount = 13;
 struct PathButton { unsigned action; const char* key; };
 const PathButton kPaths[] = {{707, "esp-usb"}, {710, "lte-usb"}, {761, "usb-setup"},
-                              {764, "wifi-client"}};
+                              {764, "wifi-client"}, {767, "wifi-stick"}};
 const unsigned kLineModel0 = 81, kLineCount = 11, kVersionModel = 80;
 const char* const kStateDir = "/dev/shmem/netlink";
 const char* const kLogPath = "/dev/shmem/netlink-app.log";
@@ -64,6 +64,7 @@ const unsigned kOpenPathsEvent = 63, kOpenSetupEvent = 64, kOpenPasswordEvent = 
 const unsigned kActNameLetter = 716, kActNameDone = 717, kActNameSuggest = 719;
 // "Choose the hotspot" (hmiState 920, T39): the networks the ESP32 sees as buttons 921.. (labels raDataModel 941..,
 // raAction 931..); picking one opens the password; "Type the name" (718) keeps the speller for anything else
+const unsigned kStickButton = 848;                // on 840: "USB Wi-Fi stick", only when its firmware is installed
 const unsigned kIphoneButton = 846;               // on 840: "iPhone via USB (test)", hidden unless usb_phone_test=1
 const unsigned kPickState = 920, kPickButton0 = 921, kPickAction0 = 931, kPickModel0 = 941, kPickNoteModel = 947;
 const unsigned kActPassLetter = 740, kActPassDone = 741, kActPassSuggest = 742;
@@ -147,6 +148,14 @@ bool findServer() {
     }
     g_server[0] = 0;
     return false;
+}
+
+bool stickInstalled() {                          // the stick's firmware lies beside the daemon
+    char path[160];
+    const char* slash = strrchr(g_server, '/');
+    if (!slash) return false;
+    snprintf(path, sizeof path, "%.*s/rtw8822b_fw.bin", int(slash - g_server), g_server);
+    return access(path, F_OK) == 0;
 }
 
 int serverPid() {                                // pid of a live server, 0 if none
@@ -237,13 +246,14 @@ void showSetup(bmw::PluginApp* app) {
 }
 
 // the hotspot list, one button per network: seen by the ESP32 (esp-scan, written by the pump) or by the unit's own
-// Wi-Fi client (wifi-scan, written by the daemon)
+// Wi-Fi client or a USB Wi-Fi stick (wifi-scan, written by the daemon / the stick's program)
 char g_networks[NL_SCAN_MAX][NL_SSID_BYTES];
 int g_networkCount = -1;                         // -1: not shown yet
 char g_scanShown[400];
 void showNetworks(bmw::PluginApp* app) {
     char path[128], text[400];
-    statePath(path, sizeof path, pathOfTitle(g_setupShown) == NL_PATH_WIFI ? "wifi-scan" : "esp-scan");
+    int shown = pathOfTitle(g_setupShown);
+    statePath(path, sizeof path, shown == NL_PATH_WIFI || shown == NL_PATH_STICK ? "wifi-scan" : "esp-scan");
     if (readText(path, text, sizeof text) <= 0) text[0] = 0;
     if (g_networkCount >= 0 && !strcmp(text, g_scanShown)) return;
     snprintf(g_scanShown, sizeof g_scanShown, "%s", text);
@@ -393,7 +403,7 @@ bool onPath(void* self, unsigned action) {
 // one stub for each kPaths entry: the array size below makes a path without a handler a compile error
 template <unsigned N> bool onPathButton(void* self, const bmw::Parcel&) { return onPath(self, kPaths[N].action); }
 bool (*const kPathStubs[])(void*, const bmw::Parcel&) = {&onPathButton<0>, &onPathButton<1>, &onPathButton<2>,
-                                                          &onPathButton<3>};
+                                                          &onPathButton<3>, &onPathButton<4>};
 static_assert(sizeof kPathStubs / sizeof kPathStubs[0] == sizeof kPaths / sizeof kPaths[0], "a path has no handler");
 // hotspot entry: the speller keeps the text itself, only its OK result is read
 char g_hotspotName[100];
@@ -444,6 +454,7 @@ bool onScreenFocus(void*, const bmw::Parcel&) {
         char path[128];                                        // the daemon leaves it when netlink.conf allows the test
         statePath(path, sizeof path, "usb-test");
         setVisible(g_live, kIphoneButton, access(path, F_OK) == 0);
+        setVisible(g_live, kStickButton, stickInstalled());
         g_shown[0] = g_setupShown[0] = 0;
         showStatus(g_live);
         showSetup(g_live);

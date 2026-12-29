@@ -28,6 +28,7 @@ static char *slurp(const char *path) {
 static void set_fact(NlFacts *f, const char *k, const char *v) {
     int n = atoi(v);
     if (!strcmp(k, "pan")) f->coded = n;
+    else if (!strcmp(k, "stick")) f->stick = nl_stick_word(v);
     else if (!strcmp(k, "coding_error")) f->coding_error = n;
     else if (!strcmp(k, "unsure")) f->coding_unsure = n;
     else if (!strcmp(k, "undone")) f->coding_undone = n;
@@ -136,6 +137,18 @@ int main(int argc, char **argv) {
     if (!strcmp(c, "serial") && argc == 3) {
         int v, d;
         if (nl_usb_find_serial(slurp(argv[2]), &v, &d)) printf("%04x %04x\n", v, d);
+        else printf("none\n");
+        return 0;
+    }
+    if (!strcmp(c, "stick") && argc == 3) {
+        int v = 0, d = 0;
+        if (nl_usb_find_stick(slurp(argv[2]), &v, &d)) printf("%04x %04x\n", v, d);
+        else printf("none\n");
+        return 0;
+    }
+    if (!strcmp(c, "lease") && argc == 3) {         /* the text itself, not a file */
+        char ip[16], gateway[16], mask[16];
+        if (nl_stick_lease(argv[2], ip, gateway, mask)) printf("%s/%s/%s\n", ip, gateway, mask);
         else printf("none\n");
         return 0;
     }

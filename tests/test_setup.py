@@ -4,6 +4,7 @@ the daemon reads (coding shell, ifconfig, usb -v, the wpa_supplicant config).
     python3 -m unittest discover -s NetLink/tests        (from apps/)
 """
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -91,7 +92,11 @@ class PlanTests(unittest.TestCase):
     def test_screen_rows_fit_the_label_width(self):
         cases = [("lte-usb",), ("lte-usb", "usb=1"), ("lte-usb", "usb=1", "stack=1"),
                  ("esp-usb", "usb=1", "stack=1", "iface=ecm1", "ip=192.168.7.2", "hotspot=1", "told=1", "checked=1"),
-                 ("esp-usb", "usb=1", "stack=1", "iface=ecm1", "ip=192.168.7.2", "hotspot=1", "told=1", "online=1")]
+                 ("esp-usb", "usb=1", "stack=1", "iface=ecm1", "ip=192.168.7.2", "hotspot=1", "told=1", "online=1"),
+                 ("wifi-stick",), ("wifi-stick", "usb=1"), ("wifi-stick", "usb=1", "stick=failed"),
+                 ("wifi-stick", "usb=1", "stack=1")]
+        cases += [("wifi-stick", "usb=1", "stack=1", "hotspot=1", "stick=" + word)
+                  for word in ("joining", "not-found", "password", "security", "refused", "silent")]
         for case in cases:
             *_, lines = plan(*case)
             self.assertEqual(len(lines), 13, case)
@@ -103,7 +108,8 @@ class PlanTests(unittest.TestCase):
         tree = ET.parse(os.path.join(APP, "res", "NetLink.xml"))
         rows = tree.findall(".//hmiState[@id='840']/components/button")
         self.assertEqual([row.get("text") for row in rows],
-                         ["ESP32 via USB", "LTE USB modem", "iPhone Wi-Fi hotspot", "iPhone via USB (test)"])
+                         ["ESP32 via USB", "LTE USB modem", "iPhone Wi-Fi hotspot", "USB Wi-Fi stick",
+                          "iPhone via USB (test)"])
         for key in ("wifi", "esp-bt", "bt-phone"):
             self.assertEqual(plan(key), plan("none"))
 
@@ -157,6 +163,24 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(plan("esp-usb", "usb=1", "stack=1", "iface=ecm1", "ip=192.168.7.2")[2], 3)   # hotspot
         self.assertEqual(plan("esp-usb", "usb=1", "stack=1", "ip=192.168.7.2", "hotspot=1")[0], ACT_TELL)
         self.assertEqual(plan("esp-usb", "usb=1", "stack=1", "ip=192.168.7.2", "hotspot=1", "told=1")[0], ACT_CHECK)
+
+    def test_wifi_stick_order(self):
+        self.assertEqual(plan("wifi-stick")[:3], (ACT_NONE, 0, 0))
+        self.assertEqual(plan("wifi-stick", "usb=1")[0], ACT_USB)
+        ready = ("wifi-stick", "usb=1", "stack=1")
+        self.assertEqual(plan(*ready)[2], 2)                                                        # hotspot
+        self.assertEqual(plan(*ready, "hotspot=1", "stick=joining")[:3], (ACT_NONE, 0, 3))
+        self.assertEqual(plan(*ready, "hotspot=1", "joined=1", "iface=tun0")[0], ACT_DHCP)
+        self.assertEqual(plan(*ready, "hotspot=1", "joined=1", "iface=tun0", "ip=172.20.10.5")[0], ACT_CHECK)
+
+    def test_wifi_stick_says_what_is_wrong(self):
+        said = {"not-found": "not seen", "password": "Wrong password", "security": "Maximize", "refused": "not answer",
+                "silent": "not answer", "joining": "Joining"}
+        for word, text in said.items():
+            _, _, _, user, lines = plan_user("wifi-stick", "usb=1", "stack=1", "hotspot=1", "stick=" + word)
+            self.assertIn(text, lines[7])
+            self.assertEqual(user, USER_HOTSPOT)                    # every one of them can be another hotspot
+        self.assertIn("does not start", plan("wifi-stick", "usb=1", "stick=failed")[3][7])
 
     def test_failed_check_says_why_and_offers_try_again(self):
         _, _, _, user, lines = plan_user("esp-usb", "usb=1", "stack=1", "ip=192.168.7.2", "hotspot=1", "told=1",
@@ -276,6 +300,26 @@ Device Address             : 5
                "Class : 0x00\n  Class : 0x02\n"
         self.assertEqual(setup_host("usblist", self.file(text)).strip(), "1:2 3566:2001 class 00")
         self.assertEqual(setup_host("usblist", self.file("USB 0\nUSB 1\n")).strip(), "nothing")
+
+    def test_wifi_stick_is_every_device_of_the_driver(self):
+        with open(os.path.join(APP, "wifi", "vendor", "rtw88", "rtw8822bu.c")) as source:
+            known = re.findall(r"INTERFACE_INFO\((\w+), 0x(\w{4})", source.read())
+        self.assertGreater(len(known), 30)
+        one = "USB 0 (EHCI)\n\nDevice Address             : 3\nVendor                     : 0x%s\n" \
+              "Product                    : 0x%s\nClass                      : 0x00\n"
+        for vendor, product in known:
+            vendor = "0bda" if "REALTEK" in vendor else vendor[2:].lower()
+            self.assertEqual(setup_host("stick", self.file(one % (vendor, product))).strip(),
+                             "%s %s" % (vendor, product.lower()))
+        self.assertEqual(setup_host("stick", self.file(one % ("2357", "0120"))).strip(), "none")
+        self.assertEqual(setup_host("stick", self.file(USB_EMULATOR)).strip(), "none")
+
+    def test_wifi_stick_lease(self):
+        self.assertEqual(setup_host("lease", "172.20.10.5 172.20.10.1 255.255.255.240\n").strip(),
+                         "172.20.10.5/172.20.10.1/255.255.255.240")
+        for bad in ("", "172.20.10.5", "172.20.10.5 172.20.10.1 255.255.255.240 1.1.1.1", "1.2.3.4.5 1.2.3.4 1.2.3.4",
+                    "172.20.10.5;reboot 172.20.10.1 255.255.255.240", "1234567890123456 1.2.3.4 1.2.3.4"):
+            self.assertEqual(setup_host("lease", bad).strip(), "none", bad)
 
     def test_usb_serial_bridge(self):
         cp2102 = USB_EMULATOR + "Device Address             : 2\nVendor                     : 0x10c4 (Silicon Labs)\n" \

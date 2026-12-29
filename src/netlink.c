@@ -762,9 +762,10 @@ static int pid_running(int *pid_out) {
 static int cmd_stop(void) {
     int pid = 0;
     char path[200];
-    if (!pid_running(&pid)) { printf("not running\n"); return 0; }
+    if (!pid_running(&pid)) { nl_setup_stop_stick(); printf("not running\n"); return 0; }
     kill(pid, 15);
     for (int i = 0; i < 30 && kill(pid, 0) == 0; i++) usleep(100000);
+    nl_setup_stop_stick();                             /* after the daemon, which would start it again */
     nl_state_path(path, sizeof path, "netlink.pid");
     unlink(path);
     nbus_cap_path(path, sizeof path, "internet");      /* no provider any more: consumers degrade at once */

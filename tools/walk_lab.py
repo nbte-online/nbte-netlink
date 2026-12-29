@@ -59,7 +59,7 @@ def setup():
     put(SCRIPT, WRAPPER)
     put(AFTER_RESTART, RESTART)
     put(CONF + "wcl\n", PLUGIN + "/netlink.conf")
-    guest.ssh("ifconfig tap0 up; " + FORGET, capture=True)
+    guest.ssh("ifconfig tap0 create; ifconfig tap0 up; " + FORGET, capture=True)
 
 
 def remove():
